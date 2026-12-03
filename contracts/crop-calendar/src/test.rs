@@ -100,6 +100,34 @@ fn windows_are_months_and_never_overlap() {
     assert_eq!(c.windows(&1).len(), 0);
 }
 
+/// 3 Dec: several families in one admin call; a bad window in any family refuses the whole call.
+#[test]
+fn many_families_in_one_call_all_or_nothing() {
+    let (env, c) = setup();
+    c.set_windows(&1, &vec![&env, Window { first: 6, last: 7 }]);
+    let oct_dec = Window {
+        first: 10,
+        last: 12,
+    };
+    c.set_windows_many(&vec![
+        &env,
+        (0u32, vec![&env, oct_dec, Window { first: 1, last: 1 }]),
+        (1u32, vec![&env, oct_dec, Window { first: 1, last: 2 }]),
+    ]);
+    assert_eq!(c.windows(&0).len(), 2);
+    assert_eq!(c.windows(&1).get(1), Some(Window { first: 1, last: 2 }));
+    assert_eq!(
+        c.try_set_windows_many(&vec![
+            &env,
+            (7u32, vec![&env, oct_dec]),
+            (8u32, vec![&env, oct_dec, Window { first: 12, last: 2 }]),
+        ])
+        .unwrap_err(),
+        Ok(Error::BadWindow)
+    );
+    assert_eq!(c.windows(&7).len(), 0);
+}
+
 /// A stand-in roles contract: `leader` leads `union`, nobody else leads anything.
 mod mock_roles {
     use soroban_sdk::{contract, contractimpl, contracttype, Address, Env};

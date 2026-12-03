@@ -156,6 +156,35 @@ pub fn window_of(windows: &Vec<Window>, sos: u64) -> Option<(u64, u64)> {
     Some((start.saturating_sub(LEAD), end))
 }
 
+/// Checks and stores one family's windows (no two windows share a month); empty removes them.
+fn put_windows(env: &Env, family: u32, windows: Vec<Window>) -> Result<(), Error> {
+    let mut used = 0u32;
+    for w in windows.iter() {
+        if !(1..=12).contains(&w.first) || !(1..=12).contains(&w.last) {
+            return Err(Error::BadWindow);
+        }
+        for m in 1..=12u32 {
+            if covers(&w, m) {
+                if used & (1 << m) != 0 {
+                    return Err(Error::BadWindow);
+                }
+                used |= 1 << m;
+            }
+        }
+    }
+    let key = DataKey::Windows(family);
+    if windows.is_empty() {
+        env.storage().persistent().remove(&key);
+    } else {
+        env.storage().persistent().set(&key, &windows);
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, TTL_THRESHOLD, TTL_BUMP);
+    }
+    WindowsSet { family, windows }.publish(env);
+    Ok(())
+}
+
 #[contract]
 pub struct CropCalendarContract;
 
@@ -178,30 +207,18 @@ impl CropCalendarContract {
     /// A crop family's sowing windows (the trust, from the catalogue); empty removes them.
     pub fn set_windows(env: Env, family: u32, windows: Vec<Window>) -> Result<(), Error> {
         require_admin(&env)?;
-        let mut used = 0u32;
-        for w in windows.iter() {
-            if !(1..=12).contains(&w.first) || !(1..=12).contains(&w.last) {
-                return Err(Error::BadWindow);
-            }
-            for m in 1..=12u32 {
-                if covers(&w, m) {
-                    if used & (1 << m) != 0 {
-                        return Err(Error::BadWindow);
-                    }
-                    used |= 1 << m;
-                }
-            }
+        put_windows(&env, family, windows)?;
+        bump_instance(&env);
+        Ok(())
+    }
+
+    /// Several families' windows in one admin call (3 Dec, executive decision: one multisig instead of one per family).
+    /// All or nothing: a bad window in any family refuses the whole call.
+    pub fn set_windows_many(env: Env, families: Vec<(u32, Vec<Window>)>) -> Result<(), Error> {
+        require_admin(&env)?;
+        for (family, windows) in families.iter() {
+            put_windows(&env, family, windows)?;
         }
-        let key = DataKey::Windows(family);
-        if windows.is_empty() {
-            env.storage().persistent().remove(&key);
-        } else {
-            env.storage().persistent().set(&key, &windows);
-            env.storage()
-                .persistent()
-                .extend_ttl(&key, TTL_THRESHOLD, TTL_BUMP);
-        }
-        WindowsSet { family, windows }.publish(&env);
         bump_instance(&env);
         Ok(())
     }
