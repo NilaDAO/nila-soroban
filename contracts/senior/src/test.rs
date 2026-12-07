@@ -45,6 +45,19 @@ impl MockFx {
     }
 }
 
+/// roles: the unions the trust admitted (`admit`), as `roles.is_union`.
+#[contract]
+struct MockRoles;
+#[contractimpl]
+impl MockRoles {
+    pub fn admit(env: Env, union: Address) {
+        env.storage().instance().set(&union, &true);
+    }
+    pub fn is_union(env: Env, union: Address) -> bool {
+        env.storage().instance().get(&union).unwrap_or(false)
+    }
+}
+
 /// fund_core: a voucher loss of ₹9,990 (111 USDC at ₹90) booked.
 #[contract]
 struct MockCore;
@@ -60,6 +73,7 @@ struct S {
     s: SeniorContractClient<'static>,
     usdc: Address,
     fx: Address,
+    roles: Address,
 }
 
 fn setup() -> S {
@@ -72,10 +86,10 @@ fn setup() -> S {
         .address();
     let fx = env.register(MockFx, ());
     let core = env.register(MockCore, ());
-    let roles = Address::generate(&env);
+    let roles = env.register(MockRoles, ());
     let id = env.register(
         SeniorContract,
-        (admin, usdc.clone(), core, fx.clone(), roles),
+        (admin, usdc.clone(), core, fx.clone(), roles.clone()),
     );
     MockFxClient::new(&env, &fx).wire(&usdc, &id);
     S {
@@ -83,6 +97,7 @@ fn setup() -> S {
         s: SeniorContractClient::new(&env, &id),
         usdc,
         fx,
+        roles,
     }
 }
 
@@ -97,6 +112,21 @@ impl S {
         );
         StellarAssetClient::new(&self.env, &self.usdc).mint(&who, &usdc);
         who
+    }
+    fn admit(&self) -> Address {
+        let u = Address::generate(&self.env);
+        MockRolesClient::new(&self.env, &self.roles).admit(&u);
+        u
+    }
+    fn split(&self, ps: &[(&Address, u32)]) -> Vec<Part> {
+        let mut v = Vec::new(&self.env);
+        for (u, bp) in ps {
+            v.push_back(Part {
+                union: (*u).clone(),
+                bp: *bp,
+            });
+        }
+        v
     }
     fn bal(&self, who: &Address) -> i128 {
         TokenClient::new(&self.env, &self.usdc).balance(who)
@@ -236,6 +266,68 @@ fn only_the_trust_sets_caps_investors_covers_and_upgrades() {
     assert_eq!(s.index(), nila_math::RAY);
 }
 
+/// The union split steers only (7 Dec): one share price for all; the split decides each union's guarantee and caps
+/// its cover; fees and covers are counted per union.
+#[test]
+fn the_split_steers_the_guarantee_not_the_value() {
+    let t = setup();
+    let s = &t.s;
+    s.set_cap(&(10_000 * ONE));
+    let (m, k) = (t.admit(), t.admit());
+    let a = t.investor(1_000 * ONE);
+    let b = t.investor(1_000 * ONE);
+    // Bad splits: not adding up, a stranger, a union twice.
+    assert_eq!(
+        s.try_set_split(&a, &t.split(&[(&m, 1_000)])),
+        Err(Ok(Error::BadSplit))
+    );
+    let x = Address::generate(&t.env);
+    assert_eq!(
+        s.try_set_split(&a, &t.split(&[(&x, 10_000)])),
+        Err(Ok(Error::BadSplit))
+    );
+    assert_eq!(
+        s.try_set_split(&a, &t.split(&[(&m, 5_000), (&m, 5_000)])),
+        Err(Ok(Error::BadSplit))
+    );
+    // a: 10% m, 90% k, set before the deposit; b: the index.
+    s.set_split(&a, &t.split(&[(&m, 1_000), (&k, 9_000)]));
+    s.deposit(&a, &(1_000 * ONE));
+    s.deposit(&b, &(1_000 * ONE));
+    assert_eq!(s.guarantee(&m).usdc, 100 * ONE);
+    assert_eq!(s.guarantee(&k).usdc, 900 * ONE);
+    assert_eq!(s.index_part(), 1_000 * ONE);
+    // A fee from m raises every share alike; it is counted for m.
+    StellarAssetClient::new(&t.env, &t.usdc).mint(&s.address, &(20 * ONE));
+    MockFxClient::new(&t.env, &t.fx).collect_fee(&m, &(1_800 * ONE), &(20 * ONE));
+    assert_eq!(s.holding(&a).1, s.holding(&b).1);
+    assert_eq!(s.guarantee(&m).fees, 20 * ONE);
+    assert!((s.guarantee(&k).usdc - 909 * ONE).abs() <= 1);
+    // A cover for m is capped at m's guarantee plus the index part; it lowers every share alike.
+    assert_eq!(
+        s.try_propose_cover(&m, &(1_200 * ONE)),
+        Err(Ok(Error::NoCover))
+    );
+    s.propose_cover(&m, &(200 * ONE));
+    t.env.ledger().set_timestamp(T0 + COVER_DELAY);
+    assert_eq!(s.execute_cover(), 111 * ONE);
+    assert_eq!(s.guarantee(&m).covered, 111 * ONE);
+    assert_eq!(s.holding(&a).1, s.holding(&b).1);
+    // a moves to the index: her shares leave m and k at once.
+    s.set_split(&a, &Vec::new(&t.env));
+    assert_eq!((s.guarantee(&m).usdc, s.guarantee(&k).usdc), (0, 0));
+    assert_eq!(s.index_part(), s.total());
+    // b points all at k, then exits: k's guarantee goes with her shares when they are paid.
+    s.set_split(&b, &t.split(&[(&k, 10_000)]));
+    let sh = s.holding(&b).0.shares;
+    s.request_redeem(&b, &sh);
+    assert!(s.guarantee(&k).usdc > 0);
+    t.env.ledger().set_timestamp(T0 + COVER_DELAY + UNBOND);
+    s.redeem(&b);
+    assert_eq!(s.guarantee(&k).usdc, 0);
+    assert_eq!(s.split(&b), t.split(&[(&k, 10_000)]));
+}
+
 #[test]
 fn storage_layout_is_frozen() {
     use soroban_sdk::{xdr::ToXdr, IntoVal, Val};
@@ -262,6 +354,11 @@ fn storage_layout_is_frozen() {
         DataKey::TotalShares,
         DataKey::Holding(a.clone()),
         DataKey::PendingCover,
+        DataKey::Split(a.clone()),
+        DataKey::Weight(a.clone()),
+        DataKey::IndexWeight,
+        DataKey::Fees(a.clone()),
+        DataKey::Covered(a.clone()),
     ] {
         v.push_back(k.into_val(&env));
     }
@@ -289,6 +386,21 @@ fn storage_layout_is_frozen() {
         }
         .into_val(&env),
     );
+    v.push_back(
+        Part {
+            union: a.clone(),
+            bp: 6,
+        }
+        .into_val(&env),
+    );
+    v.push_back(
+        UnionGuarantee {
+            usdc: 7,
+            fees: 8,
+            covered: 9,
+        }
+        .into_val(&env),
+    );
     let got: BytesN<32> = env.crypto().sha256(&v.to_xdr(&env)).into();
     let hex: std::string::String = got
         .to_array()
@@ -296,7 +408,7 @@ fn storage_layout_is_frozen() {
         .map(|b| std::format!("{b:02x}"))
         .collect();
     assert_eq!(
-        hex, "f78414754a91f0c0796d3b0bc7ad6fa66be93c348a1546018cd70ed00b90f3d9",
+        hex, "31feb60ed79d622ef98e17f248e69f2c475aaab32ae6df8138549e5b2e616010",
         "senior storage layout changed"
     );
 }

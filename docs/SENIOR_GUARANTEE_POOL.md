@@ -29,6 +29,13 @@ Senior never lends.
 One pool, one index for every investor: a share's value is shares × index (ray math, as fund_core's pools). The
 investor's principal is in USDC and carries no exchange-rate risk.
 
+**The union split (7 Dec, executive decision: steers only).** An investor may say where her money guarantees:
+`set_split(investor, [{union, bp}])`, e.g. 1,000 bp one union and 9,000 bp another; without a split her shares
+count for the index (all unions). A union's guarantee is the shares pointed at it × the index (`guarantee(union)`,
+with the fees it brought in and the covers it got); the index part (`index_part`) backs every union. A union's
+cover stays within its guarantee plus the index part. The split never changes a share's value: fees and losses
+are shared by every share alike, so the pool stays one fungible price (the basis for nUSD).
+
 ## 3. What the money does
 
 - **Vouchers are lent from junior money** (members, sold agreements; during the development period Nila itself,

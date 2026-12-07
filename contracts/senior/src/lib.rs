@@ -3,6 +3,11 @@
 //!
 //! - Investors the trust accepted deposit USDC and hold shares, valued by one USDC index (ray math, as
 //!   fund_core's pools): value = shares × index. One pool, one index for every investor.
+//! - The union split (7 Dec, executive decision: steers only): an investor may say where her money guarantees
+//!   (`set_split`, e.g. 10% one union, 90% another); without one her shares count for the index (all unions).
+//!   Each union's guarantee is the shares pointed at it × the index. The split never changes what a share is
+//!   worth: fees and losses stay shared by every share alike. Fees in and covers paid are counted per union, and
+//!   a union's cover stays within its guarantee plus the index part.
 //! - The USDC stays in this contract. It grows by the guarantee fee: fund_core sets every voucher's interest aside
 //!   for senior (in rupees); whenever a member LP collects the union's cash, that part comes first (fx_pool's
 //!   Collect): the LP's USDC for it comes here at the leader's confirm (`fee_in`) and the index rises.
@@ -18,6 +23,7 @@
 //! - Unaudited: deposits stop at the trust's cap (0 until set).
 //! - Error codes start at 101, apart from fund_core's and fx_pool's; removed codes are not reused.
 
+use nila_common::RolesClient;
 use nila_common::{bump_instance, upgrade, FundCoreClient, TTL_BUMP, TTL_THRESHOLD};
 use nila_math::{haircut_index, index_bump, to_shares, to_underlying, RAY};
 use soroban_sdk::{
@@ -25,10 +31,10 @@ use soroban_sdk::{
     contract, contractclient, contracterror, contractevent, contractimpl, contractmeta,
     contracttype,
     token::TokenClient,
-    vec, Address, BytesN, Env, IntoVal, Symbol,
+    vec, Address, BytesN, Env, IntoVal, Symbol, Vec,
 };
 
-contractmeta!(key = "binver", val = "0.3.0");
+contractmeta!(key = "binver", val = "0.4.0");
 
 // Demo builds only (feature `demo-upgrade-delay`): the upgrade timelock is 60 seconds, so a demo deployment can be
 // upgraded in place and keep its state. Never for mainnet: the wasm carries this marker, which deploys refuse.
@@ -95,7 +101,14 @@ pub enum Error {
     NoCover = 122,
     /// More shares than the investor holds free.
     AboveShares = 123,
+    /// A split must name admitted unions (`roles.is_union`), each once, at most `MAX_SPLIT`, adding up to 10,000 bp.
+    BadSplit = 124,
 }
+
+/// At most this many unions in one investor's split.
+pub const MAX_SPLIT: u32 = 8;
+/// A split's parts add up to this (basis points).
+pub const FULL_BP: u32 = 10_000;
 
 /// Residency (R24), fixed at acceptance.
 #[contracttype]
@@ -121,6 +134,23 @@ pub struct Holding {
     pub shares: i128,
     pub pending: i128,
     pub request_ts: u64,
+}
+
+/// One union's part of an investor's split, in basis points.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Part {
+    pub union: Address,
+    pub bp: u32,
+}
+
+/// A union's guarantee: the USDC the shares pointed at it are worth now, the fees it brought in, the covers it got.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct UnionGuarantee {
+    pub usdc: i128,
+    pub fees: i128,
+    pub covered: i128,
 }
 
 /// A loss cover the trust proposed for `union`: at most `usdc`, paid at `eta` or later.
@@ -172,6 +202,16 @@ pub enum DataKey {
     Holding(Address),
     /// The one loss cover waiting (instance).
     PendingCover,
+    /// An investor's split (persistent; none = the index).
+    Split(Address),
+    /// Shares pointed at a union by splits (persistent).
+    Weight(Address),
+    /// Shares with no split: the index, all unions (instance).
+    IndexWeight,
+    /// USDC fees a union brought in, all time (persistent).
+    Fees(Address),
+    /// USDC covers a union got, all time (persistent).
+    Covered(Address),
 }
 
 #[contractevent]
@@ -201,6 +241,14 @@ pub struct InvestorSet {
     pub accepted: bool,
     pub kyc_ref: BytesN<32>,
     pub tag: Tag,
+}
+
+#[contractevent]
+pub struct SplitSet {
+    #[topic]
+    pub investor: Address,
+    /// Empty: the index.
+    pub parts: Vec<Part>,
 }
 
 #[contractevent]
@@ -327,6 +375,43 @@ fn save_holding(env: &Env, who: &Address, h: &Holding) {
     }
 }
 
+fn p_get(env: &Env, k: &DataKey) -> i128 {
+    env.storage().persistent().get(k).unwrap_or(0)
+}
+
+fn p_add(env: &Env, k: &DataKey, v: i128) {
+    let n = p_get(env, k) + v;
+    if n == 0 {
+        env.storage().persistent().remove(k);
+    } else {
+        env.storage().persistent().set(k, &n);
+        bump(env, k);
+    }
+}
+
+fn load_split(env: &Env, who: &Address) -> Vec<Part> {
+    env.storage()
+        .persistent()
+        .get(&DataKey::Split(who.clone()))
+        .unwrap_or(Vec::new(env))
+}
+
+/// Points `shares` (signed) of an investor at her split's unions, or at the index when she has none. A union gets
+/// its bp of them, rounded down; the rounding stays with the index.
+fn weigh(env: &Env, split: &Vec<Part>, shares: i128) {
+    let mut left = shares;
+    for p in split.iter() {
+        let w = shares * i128::from(p.bp) / i128::from(FULL_BP);
+        p_add(env, &DataKey::Weight(p.union.clone()), w);
+        left -= w;
+    }
+    i_set(
+        env,
+        &DataKey::IndexWeight,
+        i_get(env, &DataKey::IndexWeight) + left,
+    );
+}
+
 fn fx(env: &Env) -> FxClient<'_> {
     FxClient::new(env, &get(env, &DataKey::FxPool))
 }
@@ -361,6 +446,17 @@ fn take_day_out(env: &Env, usdc: i128) -> Result<(), Error> {
     t.set(&k, &(used + usdc));
     t.extend_ttl(&k, 2 * 17_280, 2 * 17_280);
     Ok(())
+}
+
+/// USDC the shares pointed at `union` are worth now.
+fn guarantee_usdc(env: &Env, union: &Address) -> i128 {
+    to_underlying(env, p_get(env, &DataKey::Weight(union.clone())), index(env)).unwrap_or(0)
+}
+
+/// A union's cover stays within its guarantee plus the index part (the index backs every union).
+fn cover_room(env: &Env, union: &Address) -> i128 {
+    guarantee_usdc(env, union)
+        + to_underlying(env, i_get(env, &DataKey::IndexWeight), index(env)).unwrap_or(0)
 }
 
 #[contract]
@@ -494,6 +590,7 @@ impl SeniorContract {
         let mut h = load_holding(&env, &investor);
         h.shares += shares;
         save_holding(&env, &investor, &h);
+        weigh(&env, &load_split(&env, &investor), shares);
         Deposited {
             investor,
             tag: inv.tag,
@@ -525,6 +622,44 @@ impl SeniorContract {
         Ok(())
     }
 
+    /// Where her money guarantees (7 Dec): basis points per admitted union, adding up to 10,000; empty = the index.
+    /// Steers only: her shares' value does not depend on it. Her shares (free and pending) move at once.
+    pub fn set_split(env: Env, investor: Address, parts: Vec<Part>) -> Result<(), Error> {
+        require_not_paused(&env)?;
+        investor.require_auth();
+        if parts.len() > MAX_SPLIT {
+            return Err(Error::BadSplit);
+        }
+        let roles = RolesClient::new(&env, &get(&env, &DataKey::Roles));
+        let mut sum: u32 = 0;
+        for (j, p) in parts.iter().enumerate() {
+            if p.bp == 0
+                || !roles.is_union(&p.union)
+                || parts.iter().skip(j + 1).any(|q| q.union == p.union)
+            {
+                return Err(Error::BadSplit);
+            }
+            sum = sum.saturating_add(p.bp);
+        }
+        if !parts.is_empty() && sum != FULL_BP {
+            return Err(Error::BadSplit);
+        }
+        let h = load_holding(&env, &investor);
+        let all = h.shares + h.pending;
+        weigh(&env, &load_split(&env, &investor), -all);
+        let k = DataKey::Split(investor.clone());
+        if parts.is_empty() {
+            env.storage().persistent().remove(&k);
+        } else {
+            env.storage().persistent().set(&k, &parts);
+            bump(&env, &k);
+        }
+        weigh(&env, &parts, all);
+        SplitSet { investor, parts }.publish(&env);
+        bump_instance(&env);
+        Ok(())
+    }
+
     /// After the 14 days: the pending shares at the index of now, in USDC, within today's cap. Returns the USDC.
     pub fn redeem(env: Env, investor: Address) -> Result<i128, Error> {
         require_not_paused(&env)?;
@@ -550,6 +685,7 @@ impl SeniorContract {
         i_set(&env, &DataKey::Total, i_get(&env, &DataKey::Total) - out);
         h.pending = 0;
         save_holding(&env, &investor, &h);
+        weigh(&env, &load_split(&env, &investor), -shares);
         if out > 0 {
             usdc_token(&env).transfer(&env.current_contract_address(), &investor, &out);
         }
@@ -583,6 +719,7 @@ impl SeniorContract {
             &DataKey::Total,
             i_get(&env, &DataKey::Total) + usdc_in,
         );
+        p_add(&env, &DataKey::Fees(union.clone()), usdc_in);
         FeePaid {
             union,
             inr,
@@ -600,7 +737,9 @@ impl SeniorContract {
     /// `LoanDefaulted.senior_applied`): at most `usdc`, after 48 hours. One at a time.
     pub fn propose_cover(env: Env, union: Address, usdc: i128) -> Result<u64, Error> {
         require_admin(&env)?;
-        if usdc <= 0 || usdc > i_get(&env, &DataKey::Total) {
+        if usdc <= 0
+            || usdc > core::cmp::min(i_get(&env, &DataKey::Total), cover_room(&env, &union))
+        {
             return Err(Error::NoCover);
         }
         let eta = env.ledger().timestamp() + COVER_DELAY;
@@ -641,7 +780,10 @@ impl SeniorContract {
             .checked_add(f.inr_per_usd - 1)
             .ok_or(Error::Overflow)?
             / f.inr_per_usd;
-        let usdc = core::cmp::min(core::cmp::min(need, c.usdc), total);
+        let usdc = core::cmp::min(
+            core::cmp::min(need, c.usdc),
+            core::cmp::min(total, cover_room(&env, &c.union)),
+        );
         if usdc <= 0 {
             return Err(Error::NoCover);
         }
@@ -655,6 +797,7 @@ impl SeniorContract {
             env.storage().instance().set(&DataKey::Index, &idx);
         }
         i_set(&env, &DataKey::Total, total - usdc);
+        p_add(&env, &DataKey::Covered(c.union.clone()), usdc);
         env.storage().instance().remove(&DataKey::PendingCover);
         // fx_pool pulls exactly this USDC from here.
         let fx_id = get(&env, &DataKey::FxPool);
@@ -715,6 +858,25 @@ impl SeniorContract {
     /// The pool's index (ray): USDC per share × 10^27.
     pub fn index(env: Env) -> i128 {
         index(&env)
+    }
+
+    /// An investor's split (empty: the index).
+    pub fn split(env: Env, investor: Address) -> Vec<Part> {
+        load_split(&env, &investor)
+    }
+
+    /// A union's guarantee now, the fees it brought in and the covers it got.
+    pub fn guarantee(env: Env, union: Address) -> UnionGuarantee {
+        UnionGuarantee {
+            usdc: guarantee_usdc(&env, &union),
+            fees: p_get(&env, &DataKey::Fees(union.clone())),
+            covered: p_get(&env, &DataKey::Covered(union)),
+        }
+    }
+
+    /// USDC of shares with no split: the index, behind every union.
+    pub fn index_part(env: Env) -> i128 {
+        to_underlying(&env, i_get(&env, &DataKey::IndexWeight), index(&env)).unwrap_or(0)
     }
 
     pub fn total(env: Env) -> i128 {
