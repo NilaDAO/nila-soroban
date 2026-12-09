@@ -1,0 +1,8 @@
+{
+  "name": "nila-polygon-replay",
+  "private": true,
+  "type": "module",
+  "description": "Pull the Polygon GenericFundCore history of one union into an event tape for the fund_core replay test.",
+  "scripts": { "tape": "node fetch_tape.mjs" },
+  "dependencies": { "ethers": "6.16.0" }
+}
