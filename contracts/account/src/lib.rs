@@ -353,9 +353,14 @@ fn member_only(env: &Env) -> Result<(), Error> {
     Ok(())
 }
 
+/// A recovery's wait (executive decision 11 Dec): 5 minutes, the same for every union. A recovery has no
+/// cancel (4 Nov), so its wait only freezes the account; a move of union or code keeps the union's wait.
+pub const RECOVERY_WAIT: u64 = 300;
+
 /// A proposal freezes the account, ends any running session and cancels a waiting move.
 fn propose(env: &Env, signer: Signer) -> Result<(), Error> {
-    let at = env.ledger().timestamp() + settings(env)?.wait;
+    settings(env)?; // no union settings, no recovery (as before)
+    let at = env.ledger().timestamp() + RECOVERY_WAIT;
     env.storage().instance().remove(&DataKey::Session);
     env.storage().instance().remove(&DataKey::Move);
     env.storage().instance().set(
@@ -371,7 +376,7 @@ fn propose(env: &Env, signer: Signer) -> Result<(), Error> {
 }
 
 /// Review 5 Nov: with no union named yet (a new account) a move applies at once; once a union is
-/// named it waits the union's recovery wait (`finish_move`). Returns true when it waits.
+/// named it waits the union's wait (`finish_move`; not the recovery's, 11 Dec). Returns true when it waits.
 fn wait_move(env: &Env, to: MoveTo) -> Result<bool, Error> {
     if !env.storage().instance().has(&DataKey::Union) {
         return Ok(false);

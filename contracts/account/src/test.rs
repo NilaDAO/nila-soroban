@@ -252,9 +252,12 @@ fn recovery_replaces_the_signer_on_the_same_address_after_the_wait() {
     let new = signer_of(&t.env, &new_key);
     t.c.recover_by_sms(&new, &t.leaders[0]);
     assert_eq!(t.c.try_execute_recovery(), Err(Ok(Error::NotReady)));
-    t.env.ledger().set_timestamp(1_800_000_000 + 172_799);
+    // 11 Dec: a recovery waits RECOVERY_WAIT (5 min), not the union's wait (48 h here).
+    t.env
+        .ledger()
+        .set_timestamp(1_800_000_000 + RECOVERY_WAIT - 1);
     assert_eq!(t.c.try_execute_recovery(), Err(Ok(Error::NotReady)));
-    t.env.ledger().set_timestamp(1_800_000_000 + 172_800);
+    t.env.ledger().set_timestamp(1_800_000_000 + RECOVERY_WAIT);
     t.c.execute_recovery();
     assert_eq!(t.c.signer(), new);
     assert_eq!(t.c.pending(), None);
@@ -727,7 +730,7 @@ fn recovery_and_sessions_use_the_named_unions_settings() {
         Ok(())
     );
     t.c.end_session();
-    // A's leaders cannot recover; B's can, with B's SMS key and B's one-hour wait.
+    // A's leaders cannot recover; B's can, with B's SMS key; the recovery waits RECOVERY_WAIT (11 Dec).
     let new_key = SigningKey::from_slice(&[11u8; 32]).unwrap();
     let new = signer_of(&t.env, &new_key);
     assert_eq!(
@@ -737,8 +740,8 @@ fn recovery_and_sessions_use_the_named_unions_settings() {
     let b_sms = t.roles.union_settings(&b).unwrap().sms_key.unwrap();
     t.c.recover_by_sms(&new, &b_leaders[0]);
     assert!(t.env.auths().iter().any(|(a, _)| *a == b_sms));
-    assert_eq!(t.c.pending().unwrap().at, now + 3_600);
-    t.env.ledger().set_timestamp(now + 3_600);
+    assert_eq!(t.c.pending().unwrap().at, now + RECOVERY_WAIT);
+    t.env.ledger().set_timestamp(now + RECOVERY_WAIT);
     t.c.execute_recovery();
     assert_eq!(t.c.signer(), new);
 }
@@ -947,4 +950,122 @@ fn a_leader_with_the_sms_key_opens_the_same_session() {
         t.c.try_start_session_by_sms(&t.leaders[1]),
         Err(Ok(Error::Frozen))
     );
+}
+
+/// Executive decision 11 Dec: the wait is split. A recovery waits RECOVERY_WAIT (5 minutes) whatever the
+/// union's wait; a move of union or code still waits the union's wait.
+#[test]
+fn a_recovery_waits_five_minutes_and_a_move_the_unions_wait() {
+    let t = setup();
+    sms_on(&t);
+    let union_wait = t.settings().wait;
+    assert!(union_wait > RECOVERY_WAIT);
+    let start = t.env.ledger().timestamp();
+    // A move of code waits the union's wait.
+    let h = BytesN::from_array(&t.env, &[7u8; 32]);
+    t.c.upgrade(&h);
+    assert_eq!(t.c.pending_move().unwrap().at, start + union_wait);
+    // A recovery proposed meanwhile cancels the move and waits 5 minutes.
+    let new_key = SigningKey::from_slice(&[12u8; 32]).unwrap();
+    let new = signer_of(&t.env, &new_key);
+    t.c.recover_by_sms(&new, &t.leaders[0]);
+    assert_eq!(t.c.pending_move(), None);
+    assert_eq!(t.c.pending().unwrap().at, start + RECOVERY_WAIT);
+    t.env.ledger().set_timestamp(start + RECOVERY_WAIT - 1);
+    assert_eq!(t.c.try_execute_recovery(), Err(Ok(Error::NotReady)));
+    t.env.ledger().set_timestamp(start + RECOVERY_WAIT);
+    t.c.execute_recovery();
+    assert_eq!(t.c.signer(), new);
+}
+
+/// Plan 057, end to end on the exact mainnet code (`testdata/account-mainnet-2026-11-06.wasm`, sha256
+/// af510619…, fetched from a member's smart account on mainnet): an SMS-key member's smart account, whose key
+/// nobody keeps, is recovered to a one-time key that signed the update **before** it was the signer; the
+/// recovery executes, the update waits the union's wait and applies; then the leader code route works and a
+/// recovery takes 5 minutes. The address, the union and the USDC held stay as they were.
+#[test]
+fn a_mainnet_sms_member_is_recovered_and_updated_with_a_one_time_key() {
+    extern crate std;
+    let dir = env!("CARGO_MANIFEST_DIR");
+    let old = std::fs::read(std::format!(
+        "{dir}/testdata/account-mainnet-2026-11-06.wasm"
+    ))
+    .unwrap();
+    let new = match std::fs::read(std::format!(
+        "{dir}/../../target/wasm32v1-none/release/nila_account.wasm"
+    )) {
+        Ok(b) => b,
+        Err(_) if std::env::var("NILA_SKIP_WASM").is_err() => {
+            panic!("build the wasm first (or set NILA_SKIP_WASM=1)")
+        }
+        Err(_) => return,
+    };
+    let base = bare();
+    let env = base.env.clone();
+    let roles_id = base.roles.address.clone();
+    // The smart account runs the mainnet code; its first key (a forgotten one-time key).
+    let gone = ed25519_dalek::SigningKey::from_bytes(&[21u8; 32]);
+    let acct = env.register(old.as_slice(), (roles_id, ed_signer(&env, &gone)));
+    let t = T {
+        c: AccountContractClient::new(&env, &acct),
+        acct: acct.clone(),
+        ..base
+    };
+    t.c.set_union(&t.union_ms);
+    sms_on(&t);
+    let wait = t.settings().wait;
+    // USDC held at the smart account's address.
+    let usdc = env.register_stellar_asset_contract_v2(Address::generate(&env));
+    soroban_sdk::token::StellarAssetClient::new(&env, &usdc.address()).mint(&acct, &5_000);
+    let bal = || soroban_sdk::token::TokenClient::new(&env, &usdc.address()).balance(&acct);
+
+    // The mainnet code has no code route (what the leaders saw on 11 Dec).
+    let r = env.try_invoke_contract::<u64, soroban_sdk::Error>(
+        &acct,
+        &Symbol::new(&env, "start_session_by_sms"),
+        vec![&env, t.leaders[0].into_val(&env)],
+    );
+    assert!(r.is_err());
+
+    // "No phone with internet": the leader's app makes a one-time key and signs the update with it at once.
+    let one = ed25519_dalek::SigningKey::from_bytes(&[22u8; 32]);
+    let upgrade_ctx = call_named(&env, &acct, Symbol::new(&env, "upgrade"));
+    let payload = [9u8; 32];
+    let signed_now = ed_sign(&env, &one, &payload);
+    // Not yet the signer: refused today.
+    assert!(check(&t, payload, signed_now.clone(), &upgrade_ctx).is_err());
+
+    // The leader and the SMS key propose it; on the mainnet code it waits the union's wait.
+    let start = env.ledger().timestamp();
+    t.c.recover_by_sms(&ed_signer(&env, &one), &t.leaders[0]);
+    assert_eq!(t.c.pending().unwrap().at, start + wait);
+    env.ledger().set_timestamp(start + wait);
+    t.c.execute_recovery();
+    assert_eq!(t.c.signer(), ed_signer(&env, &one));
+
+    // The same signature, made before the recovery, is accepted now: the key can be forgotten at once.
+    assert_eq!(check(&t, payload, signed_now, &upgrade_ctx), Ok(()));
+
+    // The update: waits the union's wait, then anyone finishes it.
+    let h = env
+        .deployer()
+        .upload_contract_wasm(soroban_sdk::Bytes::from_slice(&env, &new));
+    t.c.upgrade(&h);
+    finish(&t);
+    assert_eq!(t.c.try_upgrade(&h), Err(Ok(Error::Current)));
+
+    // Same smart account, same union, same key, same USDC.
+    assert_eq!(t.c.address, acct);
+    assert_eq!(t.c.union(), Some(t.union_ms.clone()));
+    assert_eq!(t.c.signer(), ed_signer(&env, &one));
+    assert_eq!(bal(), 5_000);
+
+    // The leader code route works now.
+    let until = t.c.start_session_by_sms(&t.leaders[0]);
+    assert_eq!(t.c.session(), Some(until));
+    t.c.end_session();
+    // And a recovery takes 5 minutes, a move still the union's wait.
+    let now = env.ledger().timestamp();
+    t.c.recover_by_sms(&ed_signer(&env, &gone), &t.leaders[1]);
+    assert_eq!(t.c.pending().unwrap().at, now + RECOVERY_WAIT);
 }
