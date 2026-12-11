@@ -3820,3 +3820,111 @@ fn a_default_books_the_voucher_loss_and_senior_covers_it_in_usdc() {
     assert!(s.try_execute_cover().is_err());
     v.assert_conserved();
 }
+
+/// Plan 057 (11 Dec): an SMS-key member's smart account on the exact mainnet code (af510619…) holds a title, an
+/// investment and a crop loan. It is recovered to a one-time key and updated to the new code. Her title, her
+/// food token and loan, her loan list and her investment stay as they were (all are kept against the smart
+/// account's address, which does not change), and the loan is repaid after the update as before.
+#[test]
+fn a_recovered_and_updated_smart_account_keeps_its_title_loan_and_investment() {
+    extern crate std;
+    let dir = env!("CARGO_MANIFEST_DIR");
+    let old = std::fs::read(std::format!(
+        "{dir}/../account/testdata/account-mainnet-2026-11-06.wasm"
+    ))
+    .unwrap();
+    let new = match std::fs::read(std::format!(
+        "{dir}/../../target/wasm32v1-none/release/nila_account.wasm"
+    )) {
+        Ok(b) => b,
+        Err(_) if std::env::var("NILA_SKIP_WASM").is_err() => {
+            panic!("build the wasm first (or set NILA_SKIP_WASM=1)")
+        }
+        Err(_) => return,
+    };
+    let fx = setup();
+    let env = &fx.env;
+    let c = fx.core();
+    let roles = nila_roles::RolesContractClient::new(env, &fx.roles_id);
+    let titles = LandTitleContractClient::new(env, &fx.titles_id);
+    // The union's settings with its SMS key; fund_core reachable in a session.
+    roles.set_role(&fx.core_id, &nila_roles::Role::Core, &true);
+    let sms = Address::generate(env);
+    roles.set_union_settings(
+        &fx.union,
+        &nila_roles::UnionSettings {
+            wait: 3_600,
+            session_len: 300,
+            session_contracts: soroban_sdk::vec![env, fx.core_id.clone()],
+            sms_key: Some(sms),
+            fx_pool: None,
+            usdc: None,
+        },
+    );
+    // Her smart account runs the mainnet code; its key was a one-time key nobody kept.
+    let gone = ed25519_dalek::SigningKey::from_bytes(&[31u8; 32]);
+    let member = env.register(
+        old.as_slice(),
+        (
+            fx.roles_id.clone(),
+            AcctSigner::Ed25519(BytesN::from_array(env, &gone.verifying_key().to_bytes())),
+        ),
+    );
+    let acct = AccountContractClient::new(env, &member);
+    acct.set_union(&fx.union);
+    let title_id = fx.next_title.get();
+    fx.give_title(&member);
+    fx.invest(&member, 1_000 * NIN);
+    fx.invest(&fx.neighbour, 1_000 * NIN);
+    let id = loan_id(env, 0x57);
+    fx.attest(&member, &id, 500 * NIN);
+    c.draw_loan(&fx.union, &member, &id, &(500 * NIN), &0);
+
+    let title_before = titles.title(&title_id).unwrap();
+    let token_before = c.food_token(&fx.union, &id).unwrap();
+    let list_before = c.loans_of(&fx.union, &member);
+    let pos_before = c.position(&fx.union, &member);
+    assert_eq!(title_before.holder, member);
+    assert_eq!(list_before.len(), 1);
+    // The mainnet code has no code route.
+    assert!(env
+        .try_invoke_contract::<u64, soroban_sdk::Error>(
+            &member,
+            &Symbol::new(env, "start_session_by_sms"),
+            soroban_sdk::vec![env, fx.leader.into_val(env)],
+        )
+        .is_err());
+
+    // Recovery to a one-time key (leader + SMS key), executed after the union's wait (mainnet code).
+    let one = ed25519_dalek::SigningKey::from_bytes(&[32u8; 32]);
+    let start = env.ledger().timestamp();
+    acct.recover_by_sms(
+        &AcctSigner::Ed25519(BytesN::from_array(env, &one.verifying_key().to_bytes())),
+        &fx.leader,
+    );
+    fx.at(start + 3_600);
+    acct.execute_recovery();
+    // The update to the new code, after the union's wait.
+    let h = env
+        .deployer()
+        .upload_contract_wasm(soroban_sdk::Bytes::from_slice(env, &new));
+    acct.upgrade(&h);
+    fx.at(acct.pending_move().unwrap().at);
+    acct.finish_move();
+    // The code route exists now (it did not on the mainnet code).
+    acct.start_session_by_sms(&fx.leader);
+    acct.end_session();
+
+    // Same title, same food token and loan, same loan list, same investment.
+    assert!(titles.holds_title(&fx.union, &member));
+    assert_eq!(titles.title(&title_id).unwrap(), title_before);
+    assert_eq!(c.food_token(&fx.union, &id).unwrap(), token_before);
+    assert_eq!(c.loans_of(&fx.union, &member), list_before);
+    let pos_after = c.position(&fx.union, &member);
+    assert_eq!(pos_after.pending_shares, pos_before.pending_shares);
+    assert_eq!(pos_after.claimable_shares, pos_before.claimable_shares);
+    assert!(pos_after.invested >= pos_before.invested);
+    // The loan is repaid after the update as before.
+    assert!(fx.repay(&id, 600 * NIN));
+    assert!(loan(&c, &fx.union, &id).unwrap().closed);
+}
