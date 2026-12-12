@@ -62,8 +62,9 @@ pub struct UnionSettings {
     pub usdc: Option<Address>,
 }
 
-/// Bounds of a union's account settings (as the account factory had them).
-pub const WAIT_MIN: u64 = 3_600;
+/// Bounds of a union's account settings (as the account factory had them). 12 Dec (executive decision): the minimum
+/// wait is 5 s (was 3,600 s), so a recovery on the old smart account code, which waits the union's wait, is not held.
+pub const WAIT_MIN: u64 = 5;
 pub const WAIT_MAX: u64 = 30 * 86_400;
 pub const SESSION_MIN: u64 = 60;
 pub const SESSION_MAX: u64 = 900;
