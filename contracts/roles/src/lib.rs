@@ -78,6 +78,7 @@ pub enum DataKey {
     UnionRole(Address, Address, UnionRole), // (union, account, role)
     UnionSettings(Address),                 // union -> UnionSettings (3 Nov)
     Admitted(Address),                      // union -> details_hash (3 Nov, decision 008)
+    VoucherSpender(Address),                // contract -> true (14 Dec, plan 058)
 }
 
 #[contractevent]
@@ -130,6 +131,14 @@ pub struct UnionAdmitted {
 pub struct UnionRevoked {
     #[topic]
     pub union: Address,
+}
+
+/// The trust added or removed a voucher contract (14 Dec, plan 058).
+#[contractevent]
+pub struct VoucherSpenderUpdated {
+    #[topic]
+    pub contract: Address,
+    pub enabled: bool,
 }
 
 /// The trust's admin account changed (C19).
@@ -261,6 +270,22 @@ impl RolesContract {
         UnionRevoked { union }.publish(&env);
         bump_instance(&env);
         Ok(())
+    }
+
+    /// The contracts a member's vouchers may be spent through under a claim grant (plan 058, 14 Dec):
+    /// machinery first, later others with the same `claim(union, token, units)` call. Admin only (the
+    /// trust's 3 of 5), one contract at a time, as leaders are; a member's smart account reads it at
+    /// every claim, so a removal stops new claims through that contract at once.
+    pub fn set_voucher_spender(env: Env, contract: Address, enabled: bool) -> Result<(), Error> {
+        require_admin(&env)?;
+        store_flag(&env, &DataKey::VoucherSpender(contract.clone()), enabled);
+        VoucherSpenderUpdated { contract, enabled }.publish(&env);
+        bump_instance(&env);
+        Ok(())
+    }
+
+    pub fn is_voucher_spender(env: Env, contract: Address) -> bool {
+        read_flag(&env, &DataKey::VoucherSpender(contract))
     }
 
     /// The details hash the union was admitted with; None if never admitted or revoked.
