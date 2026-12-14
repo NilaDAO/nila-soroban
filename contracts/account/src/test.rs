@@ -1069,3 +1069,250 @@ fn a_mainnet_sms_member_is_recovered_and_updated_with_a_one_time_key() {
     t.c.recover_by_sms(&ed_signer(&env, &gone), &t.leaders[1]);
     assert_eq!(t.c.pending().unwrap().at, now + RECOVERY_WAIT);
 }
+
+// ---------- machine work by code (plan 058, 14 Dec) ----------
+
+fn claim_ctx(
+    env: &Env,
+    on: &Address,
+    union: &Address,
+    token: &BytesN<32>,
+    units: u32,
+) -> Vec<Context> {
+    vec![
+        env,
+        Context::Contract(ContractContext {
+            contract: on.clone(),
+            fn_name: symbol_short!("claim"),
+            args: vec![
+                env,
+                union.into_val(env),
+                token.into_val(env),
+                units.into_val(env),
+            ],
+        }),
+    ]
+}
+
+/// An account with the union's SMS key and machinery on the trust's voucher list; returns
+/// (sms key, machinery, owner, token).
+fn grant_setup(t: &T) -> (Address, Address, Address, BytesN<32>) {
+    let sms = sms_on(t);
+    let machinery = Address::generate(&t.env);
+    t.roles.set_voucher_spender(&machinery, &true);
+    (
+        sms,
+        machinery,
+        Address::generate(&t.env),
+        BytesN::from_array(&t.env, &[3; 32]),
+    )
+}
+
+/// An SMS-key account allowed claims by code: the owner and the SMS key grant one claim, the owner
+/// signs that one claim for her, once.
+#[test]
+fn an_sms_key_member_allows_one_claim_by_code() {
+    use soroban_sdk::testutils::AuthorizedFunction;
+    let t = setup();
+    let (sms, machinery, owner, token) = grant_setup(&t);
+    // Not allowed yet: refused.
+    assert_eq!(
+        t.c.try_grant_claim(&owner, &machinery, &token, &3),
+        Err(Ok(Error::NoConsent))
+    );
+    t.c.allow_sms_claims();
+    assert!(t.c.sms_claims());
+    let until = t.c.grant_claim(&owner, &machinery, &token, &3);
+    assert_eq!(until, 1_800_000_600);
+    // Both signed: the owner and the SMS key.
+    let auths = t.env.auths();
+    assert_eq!(auths.len(), 2);
+    assert_eq!(auths[0].0, owner);
+    assert_eq!(auths[1].0, sms);
+    assert_eq!(
+        auths[0].1.function,
+        AuthorizedFunction::Contract((
+            t.acct.clone(),
+            Symbol::new(&t.env, "grant_claim"),
+            (owner.clone(), machinery.clone(), token.clone(), 3u32).into_val(&t.env),
+        ))
+    );
+    let sig = Signature::Owner(owner.clone());
+    assert_eq!(
+        check(
+            &t,
+            [1; 32],
+            sig.clone(),
+            &claim_ctx(&t.env, &machinery, &t.union_ms, &token, 3)
+        ),
+        Ok(())
+    );
+    // One claim: the grant is gone.
+    assert_eq!(t.c.grant(), None);
+    assert_eq!(
+        check(
+            &t,
+            [1; 32],
+            sig,
+            &claim_ctx(&t.env, &machinery, &t.union_ms, &token, 1)
+        ),
+        Err(Ok(Error::NoGrant))
+    );
+}
+
+#[test]
+fn an_owner_signature_covers_only_the_granted_claim() {
+    let t = setup();
+    let (_, machinery, owner, token) = grant_setup(&t);
+    t.c.allow_sms_claims();
+    t.c.grant_claim(&owner, &machinery, &token, &3);
+    let sig = Signature::Owner(owner.clone());
+    let other = Address::generate(&t.env);
+    let out = Err(Ok(Error::OutsideGrant));
+    // Another owner.
+    assert_eq!(
+        check(
+            &t,
+            [1; 32],
+            Signature::Owner(other.clone()),
+            &claim_ctx(&t.env, &machinery, &t.union_ms, &token, 3)
+        ),
+        Err(Ok(Error::NoGrant))
+    );
+    // More units, another token, another union, another contract, another function.
+    assert_eq!(
+        check(
+            &t,
+            [1; 32],
+            sig.clone(),
+            &claim_ctx(&t.env, &machinery, &t.union_ms, &token, 4)
+        ),
+        out
+    );
+    let token2 = BytesN::from_array(&t.env, &[4; 32]);
+    assert_eq!(
+        check(
+            &t,
+            [1; 32],
+            sig.clone(),
+            &claim_ctx(&t.env, &machinery, &t.union_ms, &token2, 1)
+        ),
+        out
+    );
+    assert_eq!(
+        check(
+            &t,
+            [1; 32],
+            sig.clone(),
+            &claim_ctx(&t.env, &machinery, &other, &token, 1)
+        ),
+        out
+    );
+    assert_eq!(
+        check(
+            &t,
+            [1; 32],
+            sig.clone(),
+            &claim_ctx(&t.env, &other, &t.union_ms, &token, 1)
+        ),
+        out
+    );
+    assert_eq!(
+        check(&t, [1; 32], sig.clone(), &call_on(&t.env, &machinery)),
+        out
+    );
+    // Two calls in one signature.
+    let mut two = claim_ctx(&t.env, &machinery, &t.union_ms, &token, 1);
+    two.push_back(
+        claim_ctx(&t.env, &machinery, &t.union_ms, &token, 1)
+            .get(0)
+            .unwrap(),
+    );
+    assert_eq!(check(&t, [1; 32], sig.clone(), &two), out);
+    // The grant still stands after the refusals; the trust removes machinery: no claim.
+    assert!(t.c.grant().is_some());
+    t.roles.set_voucher_spender(&machinery, &false);
+    assert_eq!(
+        check(
+            &t,
+            [1; 32],
+            sig.clone(),
+            &claim_ctx(&t.env, &machinery, &t.union_ms, &token, 1)
+        ),
+        Err(Ok(Error::NotSpender))
+    );
+    t.roles.set_voucher_spender(&machinery, &true);
+    // Ten minutes later the grant is over.
+    t.env.ledger().set_timestamp(1_800_000_601);
+    assert_eq!(
+        check(
+            &t,
+            [1; 32],
+            sig,
+            &claim_ctx(&t.env, &machinery, &t.union_ms, &token, 1)
+        ),
+        Err(Ok(Error::NoGrant))
+    );
+}
+
+#[test]
+fn a_grant_needs_a_listed_contract_and_units() {
+    let t = setup();
+    let (_, _, owner, token) = grant_setup(&t);
+    t.c.allow_sms_claims();
+    assert_eq!(
+        t.c.try_grant_claim(&owner, &Address::generate(&t.env), &token, &3),
+        Err(Ok(Error::NotSpender))
+    );
+    let machinery2 = Address::generate(&t.env);
+    t.roles.set_voucher_spender(&machinery2, &true);
+    assert_eq!(
+        t.c.try_grant_claim(&owner, &machinery2, &token, &0),
+        Err(Ok(Error::BadAmount))
+    );
+    t.c.grant_claim(&owner, &machinery2, &token, &1);
+}
+
+/// A new signer (a recovery, or her own new phone) clears claims by code and any grant; a pending
+/// recovery refuses them.
+#[test]
+fn a_new_signer_clears_claims_by_code() {
+    let t = setup();
+    let (_, machinery, owner, token) = grant_setup(&t);
+    t.c.allow_sms_claims();
+    t.c.grant_claim(&owner, &machinery, &token, &2);
+    let new = signer_of(&t.env, &SigningKey::from_slice(&[11u8; 32]).unwrap());
+    t.c.recover_by_sms(&new, &t.leaders[0]);
+    assert_eq!(t.c.try_allow_sms_claims(), Err(Ok(Error::Frozen)));
+    assert_eq!(
+        t.c.try_grant_claim(&owner, &machinery, &token, &2),
+        Err(Ok(Error::Frozen))
+    );
+    t.env.ledger().set_timestamp(1_800_000_300);
+    t.c.execute_recovery();
+    assert!(!t.c.sms_claims());
+    assert_eq!(t.c.grant(), None);
+    assert_eq!(
+        t.c.try_grant_claim(&owner, &machinery, &token, &2),
+        Err(Ok(Error::NoConsent))
+    );
+}
+
+/// 14 Dec: an assist-mode member's help QR (her own key opens the session) counts as her consent while it runs.
+#[test]
+fn a_running_help_qr_session_counts_as_consent() {
+    let t = setup();
+    let (_, machinery, owner, token) = grant_setup(&t);
+    assert_eq!(
+        t.c.try_grant_claim(&owner, &machinery, &token, &2),
+        Err(Ok(Error::NoConsent))
+    );
+    t.c.start_session(&1_800_000_100);
+    t.c.grant_claim(&owner, &machinery, &token, &2);
+    // The session over: no consent.
+    t.env.ledger().set_timestamp(1_800_000_301);
+    assert_eq!(
+        t.c.try_grant_claim(&owner, &machinery, &token, &2),
+        Err(Ok(Error::NoConsent))
+    );
+}

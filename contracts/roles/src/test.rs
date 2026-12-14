@@ -536,3 +536,36 @@ fn readmission_updates_the_hash_and_events_are_published() {
     );
     assert_eq!(client.union_admission(&union), None);
 }
+
+/// Plan 058 (14 Dec): the trust adds and removes voucher contracts one at a time; nobody else can.
+#[test]
+fn the_trust_adds_and_removes_voucher_contracts() {
+    let env = Env::default();
+    let admin = Address::generate(&env);
+    let id = env.register(RolesContract, (admin.clone(),));
+    let client = RolesContractClient::new(&env, &id);
+    let machinery = Address::generate(&env);
+    // No signature: refused.
+    assert!(client.try_set_voucher_spender(&machinery, &true).is_err());
+    env.mock_all_auths();
+    assert!(!client.is_voucher_spender(&machinery));
+    client.set_voucher_spender(&machinery, &true);
+    assert_eq!(
+        env.auths()[0],
+        (
+            admin.clone(),
+            AuthorizedInvocation {
+                function: AuthorizedFunction::Contract((
+                    id.clone(),
+                    Symbol::new(&env, "set_voucher_spender"),
+                    (machinery.clone(), true).into_val(&env),
+                )),
+                sub_invocations: std::vec![],
+            }
+        )
+    );
+    assert!(client.is_voucher_spender(&machinery));
+    assert!(!client.is_voucher_spender(&Address::generate(&env)));
+    client.set_voucher_spender(&machinery, &false);
+    assert!(!client.is_voucher_spender(&machinery));
+}
