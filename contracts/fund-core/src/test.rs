@@ -297,14 +297,16 @@ fn draw_then_repay_with_interest_and_fees() {
     let ln = loan(&c, &fx.union, &id).unwrap();
     assert!(ln.closed && !ln.defaulted);
     assert_eq!(ln.interest_paid, interest);
-    assert_eq!(c.union_treasury(&fx.union), interest / 100);
-    assert_eq!(c.union_book(&fx.union).rainy, interest * 77 / 10_000);
+    // 14 Dec: the fees are a share of the loan (fee rate over the loan's rate, of the interest), as on Polygon.
+    assert_eq!(c.union_treasury(&fx.union), interest * 100 / 1250);
+    assert_eq!(c.union_book(&fx.union).rainy, interest * 77 / 1250);
+    assert_eq!(c.union_treasury(&fx.union), 500 * NIN / 100 / 2); // 1 % a year of the loan, for half a year
     assert_eq!(c.union_book(&fx.union).borrows, 0);
     fx.assert_conserved();
 
     // The net interest is shared by both investors through the share value.
     let p = c.position(&fx.union, &fx.neighbour);
-    let net = interest - interest / 100 - interest * 77 / 10_000;
+    let net = interest - interest * 100 / 1250 - interest * 77 / 1250;
     assert!((p.earned - net / 2).abs() <= 1);
     assert_eq!(p.locked, 0);
 }
@@ -461,7 +463,7 @@ fn unbond_claim_after_14_days_pays_yield_once() {
 
     // Everything paid out: only the fees (and rounding dust) stay behind.
     let interest = 125 * NIN;
-    let fees = interest / 100 + interest * 77 / 10_000;
+    let fees = interest * 100 / 1250 + interest * 77 / 1250;
     let paid = fx.token().balance(&fx.neighbour) + fx.token().balance(&fx.borrower);
     assert!((paid - (2_000 * NIN + interest - fees)).abs() <= 2);
     assert!(fx.token().balance(&fx.core_id) - fees <= 2);
@@ -717,6 +719,24 @@ fn union_config_is_admin_only_and_checked() {
     );
     c.set_union_config(&union, &union_cfg());
     assert_eq!(c.get_union_config(&union), Some(union_cfg()));
+}
+
+#[test]
+fn no_union_fee_when_the_loan_rate_is_not_above_the_fees() {
+    // 14 Dec, as on Polygon: a loan at 1.5 % with fees of 1.77 % leaves all its interest to the investors.
+    let fx = setup();
+    let c = fx.core();
+    let mut cfg = union_cfg();
+    cfg.rate_bp = 150;
+    c.set_union_config(&fx.union, &cfg);
+    let id = loan_id(&fx.env, 1);
+    fx.invest(&fx.borrower, 1_000 * NIN);
+    fx.draw(&id, 500 * NIN);
+    fx.at(T0 + YEAR / 2);
+    assert!(fx.repay(&id, 600 * NIN));
+    assert_eq!(c.union_treasury(&fx.union), 0);
+    assert_eq!(c.union_book(&fx.union).rainy, 0);
+    fx.assert_conserved();
 }
 
 #[test]

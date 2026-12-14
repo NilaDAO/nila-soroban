@@ -545,16 +545,37 @@ fn reserve_for(env: &Env, uc: &UnionConfig, claimable: i128) -> Result<i128, Err
 }
 
 // Fees first, the rest to the junior pool: the cash part is junior money only (D5, R42).
+// 14 Dec (executive decision): the union's fees are a share of the loan, as on Polygon (`_distributeInterest`): each
+// fee's rate over the loan's rate, of the interest: 1 % a year of the loan (1 % of the interest was 0.125 %).
+// None when the loan's rate is not above the two fees together (the union forfeits; the investors get it all).
 fn distribute_interest(
     env: &Env,
     union: &Address,
     uc: &UnionConfig,
     interest: i128,
+    rate_bp: u32,
 ) -> Result<(), Error> {
-    let fee = nila_math::mul_div(env, interest, i128::from(uc.treasury_fee_bp), BPS)
-        .ok_or(Error::Overflow)?;
-    let rainy = nila_math::mul_div(env, interest, i128::from(uc.rainy_fee_bp), BPS)
-        .ok_or(Error::Overflow)?;
+    let total_bp = i128::from(uc.treasury_fee_bp) + i128::from(uc.rainy_fee_bp);
+    let (fee, rainy) = if i128::from(rate_bp) > total_bp && interest > 0 {
+        (
+            nila_math::mul_div(
+                env,
+                interest,
+                i128::from(uc.treasury_fee_bp),
+                i128::from(rate_bp),
+            )
+            .ok_or(Error::Overflow)?,
+            nila_math::mul_div(
+                env,
+                interest,
+                i128::from(uc.rainy_fee_bp),
+                i128::from(rate_bp),
+            )
+            .ok_or(Error::Overflow)?,
+        )
+    } else {
+        (0, 0)
+    };
     i_add(env, &Counter::Treasury(union.clone()), fee)?;
     i_add(env, &Counter::Rainy(union.clone()), rainy)?;
     let net = interest - fee - rainy;
@@ -1767,7 +1788,7 @@ impl FundCore {
         // Always run, even for zero interest: interest moves with the ledger clock, and the
         // simulated footprint must hold the treasury and rainy-day keys either way.
         ln.interest_paid += pay_i;
-        distribute_interest(&env, &union, &uc, pay_i)?;
+        distribute_interest(&env, &union, &uc, pay_i, ln.rate_bp)?;
         let left = total - pay;
         let closed = left <= DUST;
         // Dust principal left at close is written off with the borrow.
