@@ -38,6 +38,13 @@
 //! fx_pool may lock more, unlock or take, and the lien is counted in that USDC, even if the union
 //! names another fx_pool meanwhile. The record is dropped when the lien is back at 0. The member
 //! cannot change union or code while a lien stands.
+//! **Machine work by code (plan 058, 14 Dec):** a machine owner may claim one voucher of hers once
+//! he holds a claim grant: the union's SMS key (after the member gave the owner the code the node
+//! sent her) and the owner together grant `grant_claim`, for one voucher contract on the trust's
+//! list in roles, one token, at most some units, for 10 minutes. It needs her consent on the
+//! account first: an SMS-key account allowed it once with its own key (`allow_sms_claims`, signed
+//! at the recovery that set that key); an assist-mode member's help QR session, signed by her own
+//! key, counts while it runs (14 Dec). A new signer clears claims by code.
 
 use nila_common::bump_instance;
 use soroban_sdk::{
@@ -47,7 +54,7 @@ use soroban_sdk::{
     crypto::Hash,
     panic_with_error, symbol_short,
     token::TokenClient,
-    Address, BytesN, Env, Executable, IntoVal, Vec,
+    Address, BytesN, Env, Executable, IntoVal, TryFromVal, Vec,
 };
 
 contractmeta!(key = "binver", val = "0.1.0");
@@ -94,6 +101,14 @@ pub enum Error {
     NoSettings = 15,
     /// A leader session is running: no change of union or code.
     InSession = 16,
+    /// An owner signature with no claim grant, an expired one, or one for another owner (plan 058).
+    NoGrant = 17,
+    /// An owner signature for a call the grant does not cover.
+    OutsideGrant = 18,
+    /// A contract that is not on the trust's voucher list in roles.
+    NotSpender = 19,
+    /// A claim grant on an account that neither allowed claims by code nor has a help QR session running.
+    NoConsent = 20,
 }
 
 #[contracttype]
@@ -114,6 +129,8 @@ pub enum Signature {
     P256(BytesN<64>),
     /// In a session: the leader who signs for the account (the leader's account authorizes it).
     Leader(Address),
+    /// Under a claim grant (plan 058): the machine owner who claims (his account authorizes it).
+    Owner(Address),
 }
 
 /// A proposed signer and when it may take effect (unix seconds).
@@ -141,7 +158,25 @@ pub enum DataKey {
     LienUsdc,
     /// A change of union or code waiting out the union's recovery wait (review 5 Nov).
     Move,
+    /// Plan 058 (14 Dec): the signer allowed claims by code (an SMS-key account), and the one claim grant.
+    SmsClaims,
+    Grant,
 }
+
+/// One claim a machine owner may make on her vouchers (plan 058): through `spender` (a voucher
+/// contract on the trust's list), on `token`, at most `max_units`, once, until `until`.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ClaimGrant {
+    pub owner: Address,
+    pub spender: Address,
+    pub token: BytesN<32>,
+    pub max_units: u32,
+    pub until: u64,
+}
+
+/// How long a claim grant lasts (plan 058).
+pub const GRANT_LEN: u64 = 600;
 
 /// What a waiting move changes (review 5 Nov).
 #[contracttype]
@@ -178,6 +213,7 @@ pub struct UnionSettings {
 pub trait RolesTrait {
     fn is_leader(union: Address, account: Address) -> bool;
     fn union_settings(union: Address) -> Option<UnionSettings>;
+    fn is_voucher_spender(contract: Address) -> bool;
 }
 
 #[contractevent]
@@ -227,6 +263,28 @@ pub struct MoveWaiting {
     pub at: u64,
 }
 
+/// The signer allowed claims by code (plan 058).
+#[contractevent]
+pub struct SmsClaimsAllowed {}
+
+/// A machine owner may make one claim (plan 058).
+#[contractevent]
+pub struct ClaimGranted {
+    #[topic]
+    pub owner: Address,
+    pub spender: Address,
+    pub token: BytesN<32>,
+    pub max_units: u32,
+    pub until: u64,
+}
+
+/// The grant was used (one claim).
+#[contractevent]
+pub struct GrantUsed {
+    #[topic]
+    pub owner: Address,
+}
+
 /// The member named her union (3 Nov).
 #[contractevent]
 pub struct UnionSet {
@@ -256,9 +314,13 @@ fn settings(env: &Env) -> Result<UnionSettings, Error> {
 }
 
 fn set_signer(env: &Env, signer: Signer) {
-    env.storage().instance().set(&DataKey::Signer, &signer);
-    env.storage().instance().remove(&DataKey::Pending);
-    env.storage().instance().remove(&DataKey::Session);
+    let s = env.storage().instance();
+    s.set(&DataKey::Signer, &signer);
+    s.remove(&DataKey::Pending);
+    s.remove(&DataKey::Session);
+    // Plan 058: a new key allows claims by code only by its own signature.
+    s.remove(&DataKey::SmsClaims);
+    s.remove(&DataKey::Grant);
     SignerSet { signer }.publish(env);
     bump_instance(env);
 }
@@ -515,6 +577,83 @@ impl AccountContract {
         Ok(until)
     }
 
+    /// Plan 058: an SMS-key account's own key allows machine owners to claim with the code the node
+    /// sends her (`grant_claim`). Signed by the one-time key at the recovery that sets it, before it
+    /// is forgotten; a self-mode or assist-mode member never signs it. A new signer clears it.
+    pub fn allow_sms_claims(env: Env) -> Result<(), Error> {
+        if frozen(&env) {
+            return Err(Error::Frozen);
+        }
+        env.current_contract_address().require_auth();
+        env.storage().instance().set(&DataKey::SmsClaims, &true);
+        SmsClaimsAllowed {}.publish(&env);
+        bump_instance(&env);
+        Ok(())
+    }
+
+    pub fn sms_claims(env: Env) -> bool {
+        env.storage().instance().has(&DataKey::SmsClaims)
+    }
+
+    /// Plan 058: the machine owner and the union's SMS key (the node signs only after the code it
+    /// sent to her number came back) let `owner` claim once through `spender`, on `token`, at most
+    /// `max_units`, for 10 minutes. Needs her consent: claims by code allowed, or her help QR's session
+    /// running (14 Dec). `spender` must be on the trust's list. Replaces an older grant.
+    pub fn grant_claim(
+        env: Env,
+        owner: Address,
+        spender: Address,
+        token: BytesN<32>,
+        max_units: u32,
+    ) -> Result<u64, Error> {
+        if frozen(&env) {
+            return Err(Error::Frozen);
+        }
+        let sms = settings(&env)?.sms_key.ok_or(Error::NoSmsKey)?;
+        owner.require_auth();
+        sms.require_auth();
+        if max_units == 0 {
+            return Err(Error::BadAmount);
+        }
+        if !roles(&env).is_voucher_spender(&spender) {
+            return Err(Error::NotSpender);
+        }
+        let s = env.storage().instance();
+        let now = env.ledger().timestamp();
+        // Consent (14 Dec): claims by code allowed (SMS key), or her help QR's running session (assist mode; it
+        // is signed by her own key).
+        if !s.has(&DataKey::SmsClaims) && !in_session(&env) {
+            return Err(Error::NoConsent);
+        }
+        let until = now + GRANT_LEN;
+        s.set(
+            &DataKey::Grant,
+            &ClaimGrant {
+                owner: owner.clone(),
+                spender: spender.clone(),
+                token: token.clone(),
+                max_units,
+                until,
+            },
+        );
+        ClaimGranted {
+            owner,
+            spender,
+            token,
+            max_units,
+            until,
+        }
+        .publish(&env);
+        bump_instance(&env);
+        Ok(until)
+    }
+
+    /// The standing claim grant, if any and not expired.
+    pub fn grant(env: Env) -> Option<ClaimGrant> {
+        let g: Option<ClaimGrant> = env.storage().instance().get(&DataKey::Grant);
+        g.filter(|g| g.until >= env.ledger().timestamp())
+    }
+
     /// The account's own signer ends a session early (a session never reaches the account itself).
     pub fn end_session(env: Env) {
         env.current_contract_address().require_auth();
@@ -726,6 +865,46 @@ impl CustomAccountInterface for AccountContract {
                 }
                 leader.require_auth_for_args((signature_payload,).into_val(&env));
                 SessionUsed { leader }.publish(&env);
+            }
+            Signature::Owner(owner) => {
+                let g: ClaimGrant = env
+                    .storage()
+                    .instance()
+                    .get(&DataKey::Grant)
+                    .ok_or(Error::NoGrant)?;
+                if g.owner != owner || g.until < env.ledger().timestamp() {
+                    return Err(Error::NoGrant);
+                }
+                // Exactly one call: `claim(union, token, units)` on the grant's voucher contract,
+                // for her union, the granted token and at most the granted units.
+                if auth_contexts.len() != 1 {
+                    return Err(Error::OutsideGrant);
+                }
+                let ok = match auth_contexts.get(0) {
+                    Some(Context::Contract(cc)) => {
+                        let a = cc.args;
+                        cc.contract == g.spender
+                            && cc.fn_name == symbol_short!("claim")
+                            && a.len() == 3
+                            && union.is_some()
+                            && Address::try_from_val(&env, &a.get(0).unwrap()).ok() == union
+                            && BytesN::<32>::try_from_val(&env, &a.get(1).unwrap()).ok()
+                                == Some(g.token.clone())
+                            && u32::try_from_val(&env, &a.get(2).unwrap())
+                                .is_ok_and(|u| u <= g.max_units)
+                    }
+                    _ => false,
+                };
+                if !ok {
+                    return Err(Error::OutsideGrant);
+                }
+                // The trust's list is read at the claim: a removal stops claims at once.
+                if !roles(&env).is_voucher_spender(&g.spender) {
+                    return Err(Error::NotSpender);
+                }
+                owner.require_auth_for_args((signature_payload,).into_val(&env));
+                env.storage().instance().remove(&DataKey::Grant);
+                GrantUsed { owner }.publish(&env);
             }
         }
         bump_instance(&env);
