@@ -1754,9 +1754,9 @@ fn bring_then_collect_by_the_same_lp() {
     fx.assert_conserved();
 }
 
-/// 14 Dec (executive decision): an LP answers in nIN. A Bring mints the rupees' nIN to the LP at the scan (no
-/// USDC, no fee, no position); a Collect takes the LP's nIN less the 2% close fee at accept and the rupees leave the cash at hand at the
-/// scan; a cancelled Collect gives the nIN back; no nIN, no Collect.
+/// 14 Dec (executive decision): an LP answers in nIN, with its own nIN position as a USDC position at one rupee
+/// a nIN: an offer opens it free, the opposite offer closes it at 2% (1% a leg), the union's cost. A Collect
+/// takes the LP's nIN at accept (back if cancelled); no nIN, no Collect.
 #[test]
 fn an_lp_brings_and_collects_in_nin() {
     let fx = setup();
@@ -1766,6 +1766,7 @@ fn an_lp_brings_and_collects_in_nin() {
     let own = f.treasury_usdc(&fx.union);
     let treasury = fx.core().union_treasury(&fx.union);
 
+    // A Bring opens: ₹950 in, 950 nIN to the LP, no fee, no USDC.
     let b = fx.offer_of(OfferKind::Bring, 950 * NIN);
     f.accept_nin(&lp, &b);
     // One accepted offer per LP, in nIN as in USDC.
@@ -1776,34 +1777,58 @@ fn an_lp_brings_and_collects_in_nin() {
     f.confirm(&fx.leader, &b);
     assert_eq!(f.cash_at_hand(&fx.union), hand + 950 * NIN);
     assert_eq!(fx.token().balance(&lp), 950 * NIN);
+    assert_eq!(f.nin_position(&fx.union, &lp), 950 * NIN);
     assert_eq!(f.treasury_usdc(&fx.union), own);
     assert_eq!(fx.core().union_treasury(&fx.union), treasury);
     assert_eq!(usdc.balance(&lp), 0);
     assert_eq!(f.position(&fx.union, &lp), None);
-    assert_eq!(f.offer(&b).unwrap().state, OfferState::Done);
 
-    // A Collect accepted and cancelled: the nIN goes back. ₹408 at 2% (1% a leg, as a USDC close):
-    // ₹8 fee, the LP pays 400 nIN.
+    // A Collect closes it: ₹408 = 400 closed + ₹8 fee; the LP pays 400 nIN at accept, back when cancelled.
     let c = fx.offer_of(OfferKind::Collect, 408 * NIN);
     f.accept_nin(&lp, &c);
     assert_eq!(fx.token().balance(&lp), 550 * NIN);
     f.cancel_offer(&fx.leader, &c);
     assert_eq!(fx.token().balance(&lp), 950 * NIN);
+    assert_eq!(f.nin_position(&fx.union, &lp), 950 * NIN);
 
-    // The LP takes ₹969 in cash for its 950 nIN (₹19 fee); the rupees leave the cash at hand.
+    // ₹969 closes all of it (₹19 fee): the 950 nIN go, the rupees leave the cash at hand.
     let c = fx.offer_of(OfferKind::Collect, 969 * NIN);
     f.accept_nin(&lp, &c);
     assert_eq!(fx.token().balance(&lp), 0);
     let hand = f.cash_at_hand(&fx.union);
     f.confirm(&fx.leader, &c);
     assert_eq!(f.cash_at_hand(&fx.union), hand - 969 * NIN);
+    assert_eq!(f.nin_position(&fx.union, &lp), 0);
     assert_eq!(f.treasury_usdc(&fx.union), own);
-    assert_eq!(f.position(&fx.union, &lp), None);
 
-    // No nIN left: refused.
+    // No nIN: refused.
     let c = fx.offer_of(OfferKind::Collect, 100 * NIN);
     assert!(f.try_accept_nin(&lp, &c).is_err());
     f.cancel_offer(&fx.leader, &c);
+
+    // nIN from elsewhere (an owner's prepay): a first Collect opens, no fee: 500 nIN for ₹500.
+    let sac = StellarAssetClient::new(&fx.env, &fx.nin);
+    sac.set_authorized(&lp, &true);
+    sac.mint(&lp, &(500 * NIN));
+    sac.set_authorized(&lp, &false);
+    let c = fx.offer_of(OfferKind::Collect, 500 * NIN);
+    f.accept_nin(&lp, &c);
+    let hand = f.cash_at_hand(&fx.union);
+    f.confirm(&fx.leader, &c);
+    assert_eq!(fx.token().balance(&lp), 0);
+    assert_eq!(f.cash_at_hand(&fx.union), hand - 500 * NIN);
+    assert_eq!(f.nin_position(&fx.union, &lp), -500 * NIN);
+
+    // A Bring closes 300 of it: the LP hands over ₹294 (₹6 fee from the treasury) and gets 300 nIN back.
+    let treasury = fx.core().union_treasury(&fx.union);
+    let b = fx.offer_of(OfferKind::Bring, 300 * NIN);
+    f.accept_nin(&lp, &b);
+    let hand = f.cash_at_hand(&fx.union);
+    f.confirm(&fx.leader, &b);
+    assert_eq!(f.cash_at_hand(&fx.union), hand + 294 * NIN);
+    assert_eq!(fx.core().union_treasury(&fx.union), treasury - 6 * NIN);
+    assert_eq!(fx.token().balance(&lp), 300 * NIN);
+    assert_eq!(f.nin_position(&fx.union, &lp), -200 * NIN);
     assert_eq!(f.offers_of(&fx.union).len(), 0);
     fx.assert_conserved();
 }

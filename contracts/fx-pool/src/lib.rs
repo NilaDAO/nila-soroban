@@ -52,36 +52,36 @@ contractmeta!(
 
 #[cfg(not(feature = "testnet-short-windows"))]
 pub const DAY: u64 = 86_400;
-/// Ten seconds, not one: an escrow or offer must outlive a few ledgers.
+// Ten seconds, not one: an escrow or offer must outlive a few ledgers.
 #[cfg(feature = "testnet-short-windows")]
 pub const DAY: u64 = 10;
 
-/// Cash at hand is lent out or settled within 7 days (R15).
+// Cash at hand is lent out or settled within 7 days (R15).
 pub const ESCROW_TERM: u64 = 7 * DAY;
-/// ₹10,000 per scan and per cash-out at launch (R76), 7 decimals.
+// ₹10,000 per scan and per cash-out at launch (R76), 7 decimals.
 pub const DEFAULT_MAX_SCAN: i128 = 10_000 * 10_000_000;
-/// Open escrows per union: the leader settles before scanning more.
+// Open escrows per union: the leader settles before scanning more.
 pub const MAX_OPEN_ESCROWS: u32 = 64;
-/// One unit of the INR/USD fix: 7 decimals, like nIN and USDC.
+// One unit of the INR/USD fix: 7 decimals, like nIN and USDC.
 pub const RATE_ONE: i128 = 10_000_000;
-/// The attester's fixes are at least 12 hours apart (executive decision 2 Nov).
+// The attester's fixes are at least 12 hours apart (executive decision 2 Nov).
 pub const RATE_MIN_GAP: u64 = 12 * 3_600;
-/// One nIN (7 decimals): the cash scan's Collect offer is in whole rupees.
+// One nIN (7 decimals): the cash scan's Collect offer is in whole rupees.
 const NIN_UNIT: i128 = 10_000_000;
-/// The attester's fix is valid at most 2 days (R77).
+// The attester's fix is valid at most 2 days (R77).
 pub const MAX_RATE_AGE: u64 = 2 * DAY;
-/// A Reflector price older than this is stale (the forex oracle updates every 5 minutes).
+// A Reflector price older than this is stale (the forex oracle updates every 5 minutes).
 pub const REFLECTOR_MAX_AGE: u64 = 15 * 60;
-/// The circuit breaker (23 Nov): Reflector's latest price against the average of its last 12 (an hour at 5 minutes),
-/// at most 3% apart.
+// The circuit breaker (23 Nov): Reflector's latest price against the average of its last 12 (an hour at 5 minutes),
+// at most 3% apart.
 pub const REFLECTOR_RECORDS: u32 = 12;
 pub const REFLECTOR_BAND_BP: i128 = 300;
-/// Default band for the attester's fix: at most 3% from Reflector's latest price, or from the last fix when Reflector
-/// is unset (executive decision 23 Nov; was 5% from the last fix, R77). Adjustable: `set_rate_band`.
+// Default band for the attester's fix: at most 3% from Reflector's latest price, or from the last fix when Reflector
+// is unset (executive decision 23 Nov; was 5% from the last fix, R77). Adjustable: `set_rate_band`.
 pub const DEFAULT_RATE_BAND_BP: u32 = 300;
-/// The LP's fee: 1% (R21).
+// The LP's fee: 1% (R21).
 pub const DEFAULT_LP_FEE_BP: u32 = 100;
-/// Upgrade timelock at deploy: 48 hours (R75, C15); short builds rehearse it in seconds.
+// Upgrade timelock at deploy: 48 hours (R75, C15); short builds rehearse it in seconds.
 #[cfg(not(feature = "demo-upgrade-delay"))]
 pub const UPGRADE_DELAY: u64 = 2 * DAY;
 #[cfg(feature = "demo-upgrade-delay")]
@@ -101,54 +101,54 @@ pub enum Error {
     Paused = 8,
     NotLeader = 9,
     NotMember = 10,
-    /// Cash at hand would exceed the union's treasury (R15).
+    // Cash at hand would exceed the union's treasury (R15).
     AboveTreasury = 11,
-    /// Unused since 24 Oct (scan receipts are no longer stored); the code stays reserved.
+    // Unused since 24 Oct (scan receipts are no longer stored); the code stays reserved.
     ScanUsed = 12,
     TooManyEscrows = 13,
     NotExpired = 14,
     // 15 (Expired) and 16 (CodeUsed) removed 4 Nov with the move's code cash-out; numbers not reused.
     BadExpiry = 17,
-    /// A repay or recovery scan names no loan.
+    // A repay or recovery scan names no loan.
     NoLoan = 18,
     CoreAlreadySet = 19,
     UpgradeNotReady = 20,
-    /// Above the 30-day maximum.
+    // Above the 30-day maximum.
     BadDelay = 21,
-    /// The INR/USD fix is zero, negative or valid too long.
+    // The INR/USD fix is zero, negative or valid too long.
     BadRate = 22,
     NotAnchor = 24,
     NotLp = 25,
-    /// The offer is not in the state this call needs.
+    // The offer is not in the state this call needs.
     OfferState = 26,
     TooManyOffers = 27,
-    /// The union's USDC (its treasury USDC for a Bring, the leader-swap USDC for a swap back) does not
-    /// cover it.
+    // The union's USDC (its treasury USDC for a Bring, the leader-swap USDC for a swap back) does not
+    // cover it.
     NoUsdc = 28,
     // 29 (AlreadyMoved) and 30 (MoveBudget) removed 4 Nov with `mint_moved`; numbers not reused.
-    /// The anchor's signed quote no longer matches what the offer pays or takes (C9b).
+    // The anchor's signed quote no longer matches what the offer pays or takes (C9b).
     QuoteChanged = 31,
-    /// The anchor's signed quote has run out (C9b).
+    // The anchor's signed quote has run out (C9b).
     QuoteExpired = 32,
-    /// The anchor has not checked this account's identity (K1, 22 Oct).
+    // The anchor has not checked this account's identity (K1, 22 Oct).
     NotIdChecked = 33,
-    /// No position of this LP in the union (31 Oct).
+    // No position of this LP in the union (31 Oct).
     NoPosition = 34,
-    /// The fix is within the 5% margin of the position's opening rate: no settle (31 Oct).
+    // The fix is within the 5% margin of the position's opening rate: no settle (31 Oct).
     InMargin = 35,
-    /// The attester's last fix is less than 12 hours old (executive decision 2 Nov).
+    // The attester's last fix is less than 12 hours old (executive decision 2 Nov).
     RateTooSoon = 36,
-    /// The senior contract is set once (2 Nov).
+    // The senior contract is set once (2 Nov).
     SeniorAlreadySet = 37,
-    /// The LP's account `pay` did not bring fx_pool the USDC asked (review 5 Nov).
+    // The LP's account `pay` did not bring fx_pool the USDC asked (review 5 Nov).
     NotPaid = 38,
     // 39 (SeniorFeeFirst) removed 23 Nov: senior's fee rides on the Collect instead.
-    /// Reflector's latest INR price is more than 3% from its own last hour's average: no rate until it settles
-    /// (executive decision 23 Nov, a circuit breaker).
+    // Reflector's latest INR price is more than 3% from its own last hour's average: no rate until it settles
+    // (executive decision 23 Nov, a circuit breaker).
     SuspiciousRate = 40,
 }
 
-/// INR per USD, 7 decimals (nIN per USDC), set by the attester from the FBIL fix (R77).
+// INR per USD, 7 decimals (nIN per USDC), set by the attester from the FBIL fix (R77).
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RateFix {
@@ -157,22 +157,22 @@ pub struct RateFix {
     pub set_by: Address,
 }
 
-/// What the rupees at the desk are for.
+// What the rupees at the desk are for.
 #[contracttype]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u32)]
 pub enum Purpose {
-    /// Her junior investment (R13, R25).
+    // Her junior investment (R13, R25).
     Invest = 0,
-    /// Her loan repayment, part allowed (R14).
+    // Her loan repayment, part allowed (R14).
     Repay = 1,
-    /// Money recovered after a default.
+    // Money recovered after a default.
     Recovery = 2,
-    /// Refused since 22 Oct (executive decision): the treasury is the mirror of cash and its nIN is
-    /// always USDC-backed, so counted cash never goes into it. Kept for the value's position.
+    // Refused since 22 Oct (executive decision): the treasury is the mirror of cash and its nIN is
+    // always USDC-backed, so counted cash never goes into it. Kept for the value's position.
     Treasury = 3,
-    /// Rupees an LP brought for a loan the drawer could not pay (Bring, R18): cash at hand
-    /// until the draw hands them out (executive decision, 12 Oct). Opened by `confirm`, never by a scan.
+    // Rupees an LP brought for a loan the drawer could not pay (Bring, R18): cash at hand
+    // until the draw hands them out (executive decision, 12 Oct). Opened by `confirm`, never by a scan.
     Bring = 4,
 }
 
@@ -190,54 +190,56 @@ pub enum DataKey {
     Paused,
     NextEscrow,
     CashAtHand(Address),
-    /// A union's open escrows, oldest first, in one entry (24 Oct).
+    // A union's open escrows, oldest first, in one entry (24 Oct).
     OpenEscrows(Address),
     Rate,
-    /// The trust's anchor account: it accepts LPs after SEP-12 (R20).
+    // The trust's anchor account: it accepts LPs after SEP-12 (R20).
     Anchor,
-    /// A member LP of a union (R20).
+    // A member LP of a union (R20).
     LpOf(Address, Address),
     LpFeeBp,
     NextOffer,
     Offer(u64),
-    /// Open offer ids of a union.
+    // Open offer ids of a union.
     OffersOf(Address),
-    /// USDC paid out on a day (day index), against the daily cap (R76, C15).
+    // USDC paid out on a day (day index), against the daily cap (R76, C15).
     DayOut(u64),
-    /// How far the attester's fix may move from the last one, in bp.
+    // How far the attester's fix may move from the last one, in bp.
     RateBandBp,
-    /// The anchor's swap key (ed25519 public key): it signs each LP accept (C9b, C16). Instance.
+    // The anchor's swap key (ed25519 public key): it signs each LP accept (C9b, C16). Instance.
     SwapKey,
-    /// USDC a union's leaders swapped into its treasury: the backing of that treasury nIN (22 Oct).
+    // USDC a union's leaders swapped into its treasury: the backing of that treasury nIN (22 Oct).
     TreasuryUsdc(Address),
-    /// An account whose identity the anchor checked (K1, SEP-12): its reference to the anchor's record (22 Oct).
+    // An account whose identity the anchor checked (K1, SEP-12): its reference to the anchor's record (22 Oct).
     IdChecked(Address),
-    /// USDC a union's id-checked leaders swapped into nIN in their own wallets: paid back only from here (22 Oct).
+    // USDC a union's id-checked leaders swapped into nIN in their own wallets: paid back only from here (22 Oct).
     LeaderSwapUsdc(Address),
-    /// (union, account) -> USDC that account swapped in and has not swapped back (review 5 Nov):
-    /// a swap back is capped by it, so nIN from elsewhere never draws on others' backing.
+    // (union, account) -> USDC that account swapped in and has not swapped back (review 5 Nov):
+    // a swap back is capped by it, so nIN from elsewhere never draws on others' backing.
     SwapUsdc(Address, Address),
-    /// An LP's position in a union (union, LP), 31 Oct.
+    // An LP's position in a union (union, LP), 31 Oct.
     LpPos(Address, Address),
-    /// USDC held in fx_pool for a union's LPs' Collect positions (31 Oct).
+    // USDC held in fx_pool for a union's LPs' Collect positions (31 Oct).
     LpLocked(Address),
-    /// An LP's accepted offer not scanned yet (union, LP): one at a time (31 Oct).
+    // An LP's accepted offer not scanned yet (union, LP): one at a time (31 Oct).
     Busy(Address, Address),
-    /// The senior contract (executive decision 2 Nov): it holds all senior USDC and is the one caller of
-    /// nothing now (23 Nov: senior is a guarantee pool, fx_pool mints nothing for it). Instance, set once.
+    // The senior contract (executive decision 2 Nov): it holds all senior USDC and is the one caller of
+    // nothing now (23 Nov: senior is a guarantee pool, fx_pool mints nothing for it). Instance, set once.
     Senior,
-    /// When the attester last set the fix (2 Nov): at most one fix per 12 hours. Instance.
+    // When the attester last set the fix (2 Nov): at most one fix per 12 hours. Instance.
     AttesterFixAt,
-    /// Reflector's forex oracle and its price decimals (23 Nov). Instance; none = the fixes only.
+    // Reflector's forex oracle and its price decimals (23 Nov). Instance; none = the fixes only.
     Reflector,
-    /// Senior's part of an accepted Collect (offer id): (rupees of the union's guarantee fee, USDC the LP pays for
-    /// them), executive decision 23 Nov.
+    // Senior's part of an accepted Collect (offer id): (rupees of the union's guarantee fee, USDC the LP pays for
+    // them), executive decision 23 Nov.
     OfferSenior(u64),
-    /// The union's guarantee fee held by accepted Collects, not yet confirmed (rupees).
+    // The union's guarantee fee held by accepted Collects, not yet confirmed (rupees).
     FeeHeld(Address),
+    // An LP's nIN position (union, LP), 14 Dec: + nIN given for cash brought, − nIN held for cash taken.
+    NinPos(Address, Address),
 }
 
-/// Reflector's forex oracle (SEP-40): its asset and price types, as its contract defines them.
+// Reflector's forex oracle (SEP-40): its asset and price types, as its contract defines them.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ReflectorAsset {
@@ -252,7 +254,7 @@ pub struct ReflectorPrice {
     pub timestamp: u64,
 }
 
-/// What fx_pool calls on the senior contract (23 Nov): whether it has investors, and the fee a Collect brought it.
+// What fx_pool calls on the senior contract (23 Nov): whether it has investors, and the fee a Collect brought it.
 #[soroban_sdk::contractclient(name = "SeniorViewClient")]
 pub trait SeniorView {
     fn total_shares(env: Env) -> i128;
@@ -261,7 +263,7 @@ pub trait SeniorView {
 
 #[soroban_sdk::contractclient(name = "ReflectorClient")]
 pub trait ReflectorOracle {
-    /// The last `records` prices, newest first (Reflector v7).
+    // The last `records` prices, newest first (Reflector v7).
     fn prices(env: Env, asset: ReflectorAsset, records: u32) -> Option<Vec<ReflectorPrice>>;
     fn decimals(env: Env) -> u32;
 }
@@ -273,9 +275,9 @@ pub struct ReflectorCfg {
     pub decimals: u32,
 }
 
-/// One open batch of counted rupees at the union office, kept in the union's one list
-/// (`OpenEscrows`, 24 Oct): a scan adds a row instead of a record of its own, so it pays no
-/// rent for a new entry.
+// One open batch of counted rupees at the union office, kept in the union's one list
+// (`OpenEscrows`, 24 Oct): a scan adds a row instead of a record of its own, so it pays no
+// rent for a new entry.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct OpenEscrow {
@@ -304,11 +306,11 @@ pub struct CashScanned {
     #[topic]
     pub member: Address,
     pub purpose: Purpose,
-    /// Rupees taken in and nIN minted (after any repay change was handed back).
+    // Rupees taken in and nIN minted (after any repay change was handed back).
     pub amount: i128,
     pub scan_hash: BytesN<32>,
     pub escrow_id: u64,
-    /// The Collect offer this scan opened for its cash above the treasury (24 Oct); 0 for none.
+    // The Collect offer this scan opened for its cash above the treasury (24 Oct); 0 for none.
     pub collect_offer: u64,
 }
 
@@ -330,7 +332,7 @@ pub struct EscrowExpired {
     pub covered: i128,
 }
 
-/// A signed cash-out at the desk (24 Oct): her nIN burned, the rupees counted out to her.
+// A signed cash-out at the desk (24 Oct): her nIN burned, the rupees counted out to her.
 #[contractevent]
 pub struct CashOutSigned {
     #[topic]
@@ -351,13 +353,13 @@ pub struct Activated {
     pub fund_core: Address,
 }
 
-/// The senior contract set (2 Nov).
+// The senior contract set (2 Nov).
 #[contractevent]
 pub struct SeniorSet {
     pub senior: Address,
 }
 
-/// Senior nIN minted for the senior contract (2 Nov): into the union's senior pool in `investor`'s name.
+// Senior nIN minted for the senior contract (2 Nov): into the union's senior pool in `investor`'s name.
 #[contractevent]
 pub struct RateSet {
     pub inr_per_usd: i128,
@@ -385,7 +387,7 @@ pub struct SeniorCover {
     pub nin: i128,
 }
 
-/// A leader's own swap (22 Oct): USDC → nIN in her wallet (`to_nin`), or back.
+// A leader's own swap (22 Oct): USDC → nIN in her wallet (`to_nin`), or back.
 #[contractevent]
 pub struct LeaderSwap {
     #[topic]
@@ -466,7 +468,7 @@ fn require_leader(env: &Env, union: &Address, leader: &Address) -> Result<(), Er
     Ok(())
 }
 
-/// Only members hold nIN (C3): a title the union minted, or a leader of the union.
+// Only members hold nIN (C3): a title the union minted, or a leader of the union.
 fn is_member_or_leader(env: &Env, union: &Address, who: &Address) -> bool {
     LandTitleClient::new(env, &get(env, &DataKey::LandTitle)).holds_title(union, who)
         || RolesClient::new(env, &get(env, &DataKey::Roles)).is_leader(union, who)
@@ -520,8 +522,8 @@ fn set_cash_at_hand(env: &Env, union: &Address, v: i128) {
     bump(env, &k);
 }
 
-/// Rupees came into the union's drawer: a 7-day escrow on its cash at hand (R15). The caller
-/// checks the treasury cap and the open-escrow limit.
+// Rupees came into the union's drawer: a 7-day escrow on its cash at hand (R15). The caller
+// checks the treasury cap and the open-escrow limit.
 fn open_escrow(
     env: &Env,
     union: &Address,
@@ -550,7 +552,7 @@ fn open_escrow(
     id
 }
 
-/// Cash at hand may not exceed fund_core's `cash_room` (31 Oct; was the treasury, R15), nor the open escrows the limit.
+// Cash at hand may not exceed fund_core's `cash_room` (31 Oct; was the treasury, R15), nor the open escrows the limit.
 fn check_room(env: &Env, union: &Address, amount: i128) -> Result<(), Error> {
     if open_escrows(env, union).len() >= MAX_OPEN_ESCROWS {
         return Err(Error::TooManyEscrows);
@@ -563,7 +565,7 @@ fn check_room(env: &Env, union: &Address, amount: i128) -> Result<(), Error> {
     Ok(())
 }
 
-/// A union's open escrows, oldest first (one list since 24 Oct).
+// A union's open escrows, oldest first (one list since 24 Oct).
 fn open_escrows(env: &Env, union: &Address) -> Vec<OpenEscrow> {
     env.storage()
         .persistent()
@@ -577,7 +579,7 @@ fn save_open_escrows(env: &Env, union: &Address, rows: &Vec<OpenEscrow>) {
     bump(env, &k);
 }
 
-/// Takes `amount` off the union's open escrows, oldest first; returns what it took.
+// Takes `amount` off the union's open escrows, oldest first; returns what it took.
 fn settle(env: &Env, union: &Address, amount: i128) -> i128 {
     let mut open = vec![env];
     let mut left = amount;
@@ -606,7 +608,7 @@ fn settle(env: &Env, union: &Address, amount: i128) -> i128 {
     took
 }
 
-/// Reflector's last hour of INR prices (newest first), if set and readable.
+// Reflector's last hour of INR prices (newest first), if set and readable.
 fn reflector_prices(env: &Env) -> Option<(ReflectorCfg, Vec<ReflectorPrice>)> {
     let cfg: ReflectorCfg = env.storage().instance().get(&DataKey::Reflector)?;
     let asset = ReflectorAsset::Other(Symbol::new(env, "INR"));
@@ -617,7 +619,7 @@ fn reflector_prices(env: &Env) -> Option<(ReflectorCfg, Vec<ReflectorPrice>)> {
     (!ps.is_empty()).then_some((cfg, ps))
 }
 
-/// Reflector prices INR in USD (USD per INR, `decimals`); a fix is INR per USD, 7 decimals.
+// Reflector prices INR in USD (USD per INR, `decimals`); a fix is INR per USD, 7 decimals.
 fn to_fix_rate(cfg: &ReflectorCfg, price: i128) -> Option<i128> {
     10i128
         .checked_pow(cfg.decimals)?
@@ -626,8 +628,8 @@ fn to_fix_rate(cfg: &ReflectorCfg, price: i128) -> Option<i128> {
         .filter(|r| *r > 0)
 }
 
-/// Reflector's INR/USD as a fix: none when unset, unreadable or stale (then the attester's fix stands in);
-/// `SuspiciousRate` when its latest price is more than 3% from its last hour's average (then no rate at all).
+// Reflector's INR/USD as a fix: none when unset, unreadable or stale (then the attester's fix stands in);
+// `SuspiciousRate` when its latest price is more than 3% from its last hour's average (then no rate at all).
 fn reflector_rate(env: &Env) -> Result<Option<RateFix>, Error> {
     let Some((cfg, ps)) = reflector_prices(env) else {
         return Ok(None);
@@ -655,8 +657,8 @@ fn reflector_rate(env: &Env) -> Result<Option<RateFix>, Error> {
     }))
 }
 
-/// The rate in force (T2 rows 8–9; 23 Nov: no trust override): Reflector while fresh and within its circuit breaker,
-/// else the attester's fix while valid.
+// The rate in force (T2 rows 8–9; 23 Nov: no trust override): Reflector while fresh and within its circuit breaker,
+// else the attester's fix while valid.
 pub(crate) fn current_rate(env: &Env) -> Result<RateFix, Error> {
     if let Some(r) = reflector_rate(env)? {
         return Ok(r);
@@ -669,8 +671,8 @@ pub(crate) fn current_rate(env: &Env) -> Result<RateFix, Error> {
         .ok_or(Error::StaleOracle)
 }
 
-/// Her own swap: not paused, a leader or title holder of the union (self mode, executive decision 4 Nov), her
-/// identity checked, a fresh rate.
+// Her own swap: not paused, a leader or title holder of the union (self mode, executive decision 4 Nov), her
+// identity checked, a fresh rate.
 fn leader_swap_checks(
     env: &Env,
     union: &Address,
@@ -706,7 +708,7 @@ fn add_leader_swap(env: &Env, union: &Address, who: &Address, usdc: i128) {
     }
 }
 
-/// R10: her trustline is authorised only for the transfer and deauthorised right after.
+// R10: her trustline is authorised only for the transfer and deauthorised right after.
 fn sandwich_transfer(env: &Env, from: &Address, to: &Address, member: &Address, amount: i128) {
     let nin = nin_addr(env);
     let sac = StellarAssetClient::new(env, &nin);
@@ -715,7 +717,7 @@ fn sandwich_transfer(env: &Env, from: &Address, to: &Address, member: &Address, 
     sac.set_authorized(member, &false);
 }
 
-/// fx_pool signs the nIN transfer fund_core pulls from it inside the next call.
+// fx_pool signs the nIN transfer fund_core pulls from it inside the next call.
 fn authorize_pull(env: &Env, core: &Address, amount: i128) {
     let me = env.current_contract_address();
     env.authorize_as_current_contract(vec![
@@ -756,7 +758,7 @@ impl FxPoolContract {
 
     // ---------- admin ----------
 
-    /// Set once: after that only an upgrade (timelocked) can point fx_pool elsewhere.
+    // Set once: after that only an upgrade (timelocked) can point fx_pool elsewhere.
     pub fn set_fund_core(env: Env, fund_core: Address) -> Result<(), Error> {
         require_admin(&env)?;
         if env.storage().instance().has(&DataKey::FundCore) {
@@ -768,8 +770,8 @@ impl FxPoolContract {
         Ok(())
     }
 
-    /// After the issuer's `set_admin(fx_pool)` on the nIN SAC: authorises the two contract
-    /// balances that hold nIN, fx_pool's own and fund_core's. Nothing else.
+    // After the issuer's `set_admin(fx_pool)` on the nIN SAC: authorises the two contract
+    // balances that hold nIN, fx_pool's own and fund_core's. Nothing else.
     pub fn activate(env: Env) -> Result<(), Error> {
         require_admin(&env)?;
         let core = core_addr(&env)?;
@@ -781,7 +783,7 @@ impl FxPoolContract {
         Ok(())
     }
 
-    /// Per scan and per cash-out (R76); raised in steps, evented (C15, C19).
+    // Per scan and per cash-out (R76); raised in steps, evented (C15, C19).
     pub fn set_max_scan(env: Env, max_scan: i128) -> Result<(), Error> {
         require_admin(&env)?;
         if max_scan <= 0 {
@@ -793,7 +795,7 @@ impl FxPoolContract {
         Ok(())
     }
 
-    /// USDC out per day (R76): caps what Bring offers pay out.
+    // USDC out per day (R76): caps what Bring offers pay out.
     pub fn set_daily_cap(env: Env, cap: i128) -> Result<(), Error> {
         require_admin(&env)?;
         env.storage().instance().set(&DataKey::DailyCap, &cap);
@@ -908,8 +910,8 @@ impl FxPoolContract {
         Ok(escrow_id)
     }
 
-    /// Anyone, after expiry: the union kept rupees it neither lent nor settled, so the same
-    /// amount of its treasury nIN is burned in fund_core (R15).
+    // Anyone, after expiry: the union kept rupees it neither lent nor settled, so the same
+    // amount of its treasury nIN is burned in fund_core (R15).
     pub fn burn_expired_escrow(env: Env, union: Address, escrow_id: u64) -> Result<i128, Error> {
         require_not_paused(&env)?;
         let mut rows = open_escrows(&env, &union);
@@ -939,8 +941,8 @@ impl FxPoolContract {
 
     // ---------- senior route (R24, R46, R77) ----------
 
-    /// The attester posts the day's INR/USD fix (FBIL), valid at most 2 days (R77): the rate when
-    /// Reflector is unset or stale (23 Nov).
+    // The attester posts the day's INR/USD fix (FBIL), valid at most 2 days (R77): the rate when
+    // Reflector is unset or stale (23 Nov).
     pub fn set_rate(
         env: Env,
         attester: Address,
@@ -1001,7 +1003,7 @@ impl FxPoolContract {
         Ok(())
     }
 
-    /// The attester's band (default 5%), evented; the trust adjusts it.
+    // The attester's band (default 5%), evented; the trust adjusts it.
     pub fn set_rate_band(env: Env, band_bp: u32) -> Result<(), Error> {
         require_admin(&env)?;
         if band_bp > 10_000 {
@@ -1013,7 +1015,7 @@ impl FxPoolContract {
         Ok(())
     }
 
-    /// The trust sets (or clears) Reflector's forex oracle (T2 rows 8–9, evented); its decimals are read once.
+    // The trust sets (or clears) Reflector's forex oracle (T2 rows 8–9, evented); its decimals are read once.
     pub fn set_reflector(env: Env, oracle: Option<Address>) -> Result<(), Error> {
         require_admin(&env)?;
         match &oracle {
@@ -1037,7 +1039,7 @@ impl FxPoolContract {
         Ok(())
     }
 
-    /// The senior contract (executive decision 2 Nov), set once by the trust: it holds all senior USDC.
+    // The senior contract (executive decision 2 Nov), set once by the trust: it holds all senior USDC.
     pub fn set_senior(env: Env, senior: Address) -> Result<(), Error> {
         require_admin(&env)?;
         if env.storage().instance().has(&DataKey::Senior) {
@@ -1049,9 +1051,9 @@ impl FxPoolContract {
         Ok(())
     }
 
-    /// The senior contract only (executive decision 23 Nov): its USDC cover of a union's voucher loss. The USDC
-    /// becomes the union's treasury USDC here; the same value in nIN at the rate in force goes into fund_core's
-    /// junior pool, which lent the voucher, never more than fund_core has booked. Returns the nIN.
+    // The senior contract only (executive decision 23 Nov): its USDC cover of a union's voucher loss. The USDC
+    // becomes the union's treasury USDC here; the same value in nIN at the rate in force goes into fund_core's
+    // junior pool, which lent the voucher, never more than fund_core has booked. Returns the nIN.
     pub fn cover_from_senior(env: Env, union: Address, usdc: i128) -> Result<i128, Error> {
         require_not_paused(&env)?;
         let senior: Address = env
@@ -1090,10 +1092,10 @@ impl FxPoolContract {
         Ok(nin)
     }
 
-    /// A leader adds USDC to her union's treasury (executive decision 22 Oct): the USDC stays in
-    /// fx_pool as the backing, and the same value in nIN at the attester's rate goes into the
-    /// union treasury in fund_core. The only way, besides a leader's own nIN, that the treasury
-    /// grows. Same cap per call as a scan. Returns the nIN minted.
+    // A leader adds USDC to her union's treasury (executive decision 22 Oct): the USDC stays in
+    // fx_pool as the backing, and the same value in nIN at the attester's rate goes into the
+    // union treasury in fund_core. The only way, besides a leader's own nIN, that the treasury
+    // grows. Same cap per call as a scan. Returns the nIN minted.
     pub fn deposit_usdc_treasury(
         env: Env,
         leader: Address,
@@ -1134,8 +1136,8 @@ impl FxPoolContract {
         Ok(nin)
     }
 
-    /// A leader's own swap, USDC → nIN in her wallet (executive decision 22 Oct): a leader of the union whose identity
-    /// the anchor checked; since 4 Nov also a title holder of the union in self mode, `leader` = her account. Her USDC stays in fx_pool, in the union's leader-swap bucket, as the backing of that nIN.
+    // A leader's own swap, USDC → nIN in her wallet (executive decision 22 Oct): a leader of the union whose identity
+    // the anchor checked; since 4 Nov also a title holder of the union in self mode, `leader` = her account. Her USDC stays in fx_pool, in the union's leader-swap bucket, as the backing of that nIN.
     pub fn swap_usdc_to_nin(
         env: Env,
         leader: Address,
@@ -1166,9 +1168,9 @@ impl FxPoolContract {
         Ok(nin)
     }
 
-    /// Back: her nIN is burned and USDC at the rate is paid only from the union's leader-swap bucket (never the LP,
-    /// senior or treasury USDC), and never more than she swapped in herself and has not swapped back (review 5 Nov:
-    /// owner income or other nIN goes out by the desk, `cash_out_signed`); refused (`NoUsdc`) when either is short.
+    // Back: her nIN is burned and USDC at the rate is paid only from the union's leader-swap bucket (never the LP,
+    // senior or treasury USDC), and never more than she swapped in herself and has not swapped back (review 5 Nov:
+    // owner income or other nIN goes out by the desk, `cash_out_signed`); refused (`NoUsdc`) when either is short.
     pub fn swap_nin_to_usdc(
         env: Env,
         leader: Address,
@@ -1212,7 +1214,7 @@ impl FxPoolContract {
         Ok(usdc)
     }
 
-    /// USDC in a union's leader-swap bucket (swap_usdc_to_nin less swap_nin_to_usdc).
+    // USDC in a union's leader-swap bucket (swap_usdc_to_nin less swap_nin_to_usdc).
     pub fn leader_swap_usdc(env: Env, union: Address) -> i128 {
         env.storage()
             .persistent()
@@ -1220,7 +1222,7 @@ impl FxPoolContract {
             .unwrap_or(0)
     }
 
-    /// USDC an account swapped in and may still swap back (its cap on `swap_nin_to_usdc`).
+    // USDC an account swapped in and may still swap back (its cap on `swap_nin_to_usdc`).
     pub fn swap_usdc(env: Env, union: Address, account: Address) -> i128 {
         env.storage()
             .persistent()
@@ -1228,7 +1230,7 @@ impl FxPoolContract {
             .unwrap_or(0)
     }
 
-    /// USDC behind a union's treasury nIN (deposit_usdc_treasury).
+    // USDC behind a union's treasury nIN (deposit_usdc_treasury).
     pub fn treasury_usdc(env: Env, union: Address) -> i128 {
         env.storage()
             .persistent()
@@ -1244,19 +1246,19 @@ impl FxPoolContract {
         current_rate(&env).ok()
     }
 
-    /// The stored fix (the attester's or the trust's), whether or not it is the rate in force.
+    // The stored fix (the attester's or the trust's), whether or not it is the rate in force.
     pub fn fix(env: Env) -> Option<RateFix> {
         env.storage().instance().get(&DataKey::Rate)
     }
 
-    /// Reflector's forex oracle, if set.
+    // Reflector's forex oracle, if set.
     pub fn reflector(env: Env) -> Option<ReflectorCfg> {
         env.storage().instance().get(&DataKey::Reflector)
     }
 
     // ---------- calls from fund_core ----------
 
-    /// The cash part of a draw left the union's cash at hand (D9, R35).
+    // The cash part of a draw left the union's cash at hand (D9, R35).
     pub fn settle_cash(env: Env, union: Address, amount: i128) -> Result<i128, Error> {
         require_core(&env)?;
         if amount <= 0 {
@@ -1265,8 +1267,8 @@ impl FxPoolContract {
         Ok(settle(&env, &union, amount))
     }
 
-    /// R10 around a fund_core payout (claim, treasury withdrawal). Authorising needs a
-    /// title the union minted or a leader of the union (C3).
+    // R10 around a fund_core payout (claim, treasury withdrawal). Authorising needs a
+    // title the union minted or a leader of the union (C3).
     pub fn set_member_auth(
         env: Env,
         union: Address,
@@ -1283,10 +1285,10 @@ impl FxPoolContract {
 
     // ---------- cash-out: the signed QR ----------
 
-    /// The signed cash-out (executive decision 24 Oct; a machine owner's income): her QR carries her
-    /// authorisation of (union, amount), used once by its Soroban nonce, expiring at its ledger (~48 h); any
-    /// leader of her union scans it once the notes are handed over and submits. Her nIN is clawed back
-    /// (fx_pool is the nIN admin) and the rupees leave the union's cash at hand. No escrow, no code.
+    // The signed cash-out (executive decision 24 Oct; a machine owner's income): her QR carries her
+    // authorisation of (union, amount), used once by its Soroban nonce, expiring at its ledger (~48 h); any
+    // leader of her union scans it once the notes are handed over and submits. Her nIN is clawed back
+    // (fx_pool is the nIN admin) and the rupees leave the union's cash at hand. No escrow, no code.
     pub fn cash_out_signed(
         env: Env,
         leader: Address,
@@ -1316,8 +1318,8 @@ impl FxPoolContract {
 
     // ---------- upgrade (admin, timelock, nila_common::upgrade) ----------
 
-    /// Raising applies at once and voids a filed lowering; lowering applies only when set again
-    /// after the current delay, within 7 days; at most 30 days.
+    // Raising applies at once and voids a filed lowering; lowering applies only when set again
+    // after the current delay, within 7 days; at most 30 days.
     pub fn set_upgrade_delay(env: Env, delay_seconds: u64) -> Result<(), Error> {
         require_admin(&env)?;
         if !upgrade::set_delay(&env, delay_seconds) {
@@ -1331,12 +1333,12 @@ impl FxPoolContract {
         upgrade::pending(&env)
     }
 
-    /// A filed lowering of the delay, if any.
+    // A filed lowering of the delay, if any.
     pub fn pending_delay(env: Env) -> Option<upgrade::PendingDelay> {
         upgrade::pending_delay(&env)
     }
 
-    /// Files the new wasm; `execute_upgrade` applies it once the delay has passed.
+    // Files the new wasm; `execute_upgrade` applies it once the delay has passed.
     pub fn upgrade(env: Env, new_wasm_hash: BytesN<32>) -> Result<(), Error> {
         require_admin(&env)?;
         upgrade::propose(&env, new_wasm_hash);
@@ -1373,7 +1375,7 @@ impl FxPoolContract {
         ids
     }
 
-    /// All of the union's open escrows in one read (24 Oct).
+    // All of the union's open escrows in one read (24 Oct).
     pub fn open_escrows(env: Env, union: Address) -> Vec<OpenEscrow> {
         open_escrows(&env, &union)
     }
@@ -1424,8 +1426,8 @@ mod test;
 #[cfg(any(test, feature = "test-rate", feature = "demo-upgrade-delay"))]
 #[contractimpl]
 impl FxPoolContract {
-    /// Test and demo builds only (23 Nov: the trust's override is removed from mainnet): set the stored fix as if
-    /// the attester had, so a test or demo deployment has a rate without Reflector.
+    // Test and demo builds only (23 Nov: the trust's override is removed from mainnet): set the stored fix as if
+    // the attester had, so a test or demo deployment has a rate without Reflector.
     pub fn override_rate(env: Env, inr_per_usd: i128, valid_until: u64) -> Result<(), Error> {
         require_admin(&env)?;
         let now = env.ledger().timestamp();
