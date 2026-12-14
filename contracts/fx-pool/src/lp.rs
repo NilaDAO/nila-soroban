@@ -33,6 +33,10 @@
 //!   at the fix less the LP's fee, in the same total it accepts and locks; at the confirm that USDC goes to the
 //!   senior contract (its index rises) and fund_core books the fee rupees as handed out. The LP sees one total;
 //!   the leader is shown senior's part (`offer_senior`).
+//! - **In nIN (executive decision 14 Dec):** an LP may answer an offer in nIN instead (`accept_nin`): no quote,
+//!   no fee, no position, no USDC. A Collect takes the LP's nIN at accept (clawed back; minted back if the offer
+//!   closes) and the rupees leave the cash at hand at the scan; a Bring opens the escrow at the scan and mints the
+//!   rupees' nIN to the LP, as a cash scan mints it. Machine owners paid in nIN are LPs too.
 //! - **Daily cap (R76, executive decision 19 Nov):** the USDC LP confirms move in one UTC day stays within
 //!   `daily_cap`; beyond, the confirm waits for the next day.
 
@@ -371,6 +375,10 @@ fn finish(env: &Env, offer_id: u64, mut o: Offer) -> Result<i128, Error> {
             if fee > 0 {
                 FundCoreClient::new(env, &core_addr(env)?).cover_expired_escrow(&o.union, &fee);
             }
+            if in_nin(&o) {
+                // In nIN (14 Dec): the rupees' nIN to the LP, as a cash scan mints it; nothing else moves.
+                give_nin(env, &lp, cash);
+            }
             if close + open > 0 {
                 usdc.transfer(&me, &lp, &(close + open));
             }
@@ -412,7 +420,26 @@ fn finish(env: &Env, offer_id: u64, mut o: Offer) -> Result<i128, Error> {
     Ok(o.usdc)
 }
 
+/// An accepted offer taken up in nIN (14 Dec): it has no fix (a USDC accept always stores one).
+fn in_nin(o: &Offer) -> bool {
+    o.inr_per_usd == 0
+}
+
+/// nIN to an LP's account: authorised for the payment only, as fund_core pays a member (R10).
+fn give_nin(env: &Env, to: &Address, amount: i128) {
+    let sac = StellarAssetClient::new(env, &nin_addr(env));
+    sac.set_authorized(to, &true);
+    sac.mint(to, &amount);
+    sac.set_authorized(to, &false);
+}
+
 fn close(env: &Env, id: u64, o: &mut Offer, state: OfferState) {
+    // Accepted in nIN, not scanned: a Collect's nIN goes back to the LP.
+    if o.state == OfferState::Accepted && o.kind == OfferKind::Collect && in_nin(o) {
+        if let Some(lp) = &o.lp {
+            give_nin(env, lp, o.inr);
+        }
+    }
     // Accepted, not scanned: senior's part of a Collect goes back (its lock and the fee it held).
     if o.state == OfferState::Accepted {
         if let Some((s_inr, s_usdc)) = take_senior(env, id) {
@@ -896,11 +923,51 @@ impl FxPoolContract {
         Ok(usdc)
     }
 
-    /// A1b / A7b: the leader scanned and counted; everything moves as fixed at accept.
-    /// Collect: the rupees leave the cash at hand; the LP's account pays the closed and the new
-    /// USDC into fx_pool (closed → the union's, new → held for the LP). Bring: the rupees less the
-    /// fee join the cash at hand (a 7-day escrow; the fee from the treasury); the closed USDC goes
-    /// back to the LP free, the reserved union USDC to the LP's account, locked.
+    // 14 Dec (executive decision): an LP of the union answers in nIN, not USDC: no quote, no fee, no
+    // position. A Collect takes the LP's nIN now (refused when short; it comes back if the offer closes); a
+    // Bring mints the rupees' nIN to the LP at the scan. One accepted offer per LP, as `accept`.
+    pub fn accept_nin(env: Env, lp: Address, offer_id: u64) -> Result<(), Error> {
+        require_not_paused(&env)?;
+        lp.require_auth();
+        let mut o = load_offer(&env, offer_id)?;
+        if o.state != OfferState::Open || env.ledger().timestamp() >= o.expires {
+            return Err(Error::OfferState);
+        }
+        if !is_lp(&env, &o.union, &lp) {
+            return Err(Error::NotLp);
+        }
+        let busy = DataKey::Busy(o.union.clone(), lp.clone());
+        if env.storage().persistent().has(&busy) {
+            return Err(Error::OfferState);
+        }
+        if o.kind == OfferKind::Collect {
+            // Traps when the LP holds less.
+            StellarAssetClient::new(&env, &nin_addr(&env)).clawback(&lp, &o.inr);
+        }
+        env.storage().persistent().set(&busy, &offer_id);
+        bump(&env, &busy);
+        o.state = OfferState::Accepted;
+        o.lp = Some(lp.clone());
+        save_offer(&env, offer_id, &o);
+        OfferAccepted {
+            union: o.union.clone(),
+            offer_id,
+            lp,
+            usdc: 0,
+            inr_per_usd: 0,
+            sep24_id: o.sep24_id,
+            quote_id: o.quote_id,
+        }
+        .publish(&env);
+        bump_instance(&env);
+        Ok(())
+    }
+
+    // A1b / A7b: the leader scanned and counted; everything moves as fixed at accept.
+    // Collect: the rupees leave the cash at hand; the LP's account pays the closed and the new
+    // USDC into fx_pool (closed → the union's, new → held for the LP). Bring: the rupees less the
+    // fee join the cash at hand (a 7-day escrow; the fee from the treasury); the closed USDC goes
+    // back to the LP free, the reserved union USDC to the LP's account, locked.
     pub fn confirm(env: Env, leader: Address, offer_id: u64) -> Result<i128, Error> {
         require_not_paused(&env)?;
         let o = load_offer(&env, offer_id)?;

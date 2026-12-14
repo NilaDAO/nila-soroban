@@ -1754,6 +1754,59 @@ fn bring_then_collect_by_the_same_lp() {
     fx.assert_conserved();
 }
 
+/// 14 Dec (executive decision): an LP answers in nIN. A Bring mints the rupees' nIN to the LP at the scan (no
+/// USDC, no fee, no position); a Collect takes the LP's nIN at accept and the rupees leave the cash at hand at the
+/// scan; a cancelled Collect gives the nIN back; no nIN, no Collect.
+#[test]
+fn an_lp_brings_and_collects_in_nin() {
+    let fx = setup();
+    let f = fx.fx();
+    let (_anchor, lp) = fx.lp_ready();
+    let usdc = TokenClient::new(&fx.env, &fx.usdc);
+    let own = f.treasury_usdc(&fx.union);
+    let treasury = fx.core().union_treasury(&fx.union);
+
+    let b = fx.offer_of(OfferKind::Bring, 950 * NIN);
+    f.accept_nin(&lp, &b);
+    // One accepted offer per LP, in nIN as in USDC.
+    let other = fx.offer_of(OfferKind::Collect, 100 * NIN);
+    assert_eq!(f.try_accept_nin(&lp, &other), Err(Ok(FxError::OfferState)));
+    f.cancel_offer(&fx.leader, &other);
+    let hand = f.cash_at_hand(&fx.union);
+    f.confirm(&fx.leader, &b);
+    assert_eq!(f.cash_at_hand(&fx.union), hand + 950 * NIN);
+    assert_eq!(fx.token().balance(&lp), 950 * NIN);
+    assert_eq!(f.treasury_usdc(&fx.union), own);
+    assert_eq!(fx.core().union_treasury(&fx.union), treasury);
+    assert_eq!(usdc.balance(&lp), 0);
+    assert_eq!(f.position(&fx.union, &lp), None);
+    assert_eq!(f.offer(&b).unwrap().state, OfferState::Done);
+
+    // A Collect accepted and cancelled: the nIN goes back.
+    let c = fx.offer_of(OfferKind::Collect, 400 * NIN);
+    f.accept_nin(&lp, &c);
+    assert_eq!(fx.token().balance(&lp), 550 * NIN);
+    f.cancel_offer(&fx.leader, &c);
+    assert_eq!(fx.token().balance(&lp), 950 * NIN);
+
+    // The whole of it: the nIN is gone, the rupees leave the cash at hand.
+    let c = fx.offer_of(OfferKind::Collect, 950 * NIN);
+    f.accept_nin(&lp, &c);
+    assert_eq!(fx.token().balance(&lp), 0);
+    let hand = f.cash_at_hand(&fx.union);
+    f.confirm(&fx.leader, &c);
+    assert_eq!(f.cash_at_hand(&fx.union), hand - 950 * NIN);
+    assert_eq!(f.treasury_usdc(&fx.union), own);
+    assert_eq!(f.position(&fx.union, &lp), None);
+
+    // No nIN left: refused.
+    let c = fx.offer_of(OfferKind::Collect, 100 * NIN);
+    assert!(f.try_accept_nin(&lp, &c).is_err());
+    f.cancel_offer(&fx.leader, &c);
+    assert_eq!(f.offers_of(&fx.union).len(), 0);
+    fx.assert_conserved();
+}
+
 /// A Collect bigger than the LP's Bring position closes it and opens a Collect position with the
 /// rest (the LP's own USDC).
 #[test]

@@ -818,13 +818,13 @@ impl FxPoolContract {
 
     // ---------- cash scan (leader) ----------
 
-    /// The leader scanned rupees in (C6, L10, N11). `scan_hash` (the photo count's receipt) is
-    /// only published in the CashScanned event, never stored (executive decision 24 Oct: the
-    /// leader counting the notes is the trust signal; a stored receipt was rent for nothing).
-    /// Invest, repay and recovery open a 7-day escrow on the union's cash at
-    /// hand, which may not exceed its treasury (R15). A repay larger than what she owes
-    /// mints only what is owed; the leader hands back the change. Returns the escrow id.
-    /// Treasury is refused (22 Oct): counted cash never goes into the treasury.
+    // The leader scanned rupees in (C6, L10, N11). `scan_hash` (the photo count's receipt) is
+    // only published in the CashScanned event, never stored (executive decision 24 Oct: the
+    // leader counting the notes is the trust signal; a stored receipt was rent for nothing).
+    // Invest, repay and recovery open a 7-day escrow on the union's cash at
+    // hand, which may not exceed its treasury (R15). A repay larger than what she owes
+    // mints only what is owed; the leader hands back the change. Returns the escrow id.
+    // Treasury is refused (22 Oct): counted cash never goes into the treasury.
     #[allow(clippy::too_many_arguments)]
     pub fn cash_scan_mint(
         env: Env,
