@@ -1273,28 +1273,6 @@ fn a_grant_needs_a_listed_contract_and_units() {
     t.c.grant_claim(&owner, &machinery2, &token, &1);
 }
 
-/// Assist mode: her help QR opens a 10-minute owner window; one grant uses it up.
-#[test]
-fn an_assist_member_opens_an_owner_window_for_one_grant() {
-    let t = setup();
-    let (_, machinery, owner, token) = grant_setup(&t);
-    assert!(!t.c.sms_claims());
-    assert_eq!(t.c.try_allow_owner(&1_799_999_999), Err(Ok(Error::Expired)));
-    assert_eq!(t.c.allow_owner(&1_800_000_100), 1_800_000_600);
-    t.c.grant_claim(&owner, &machinery, &token, &2);
-    assert_eq!(
-        t.c.try_grant_claim(&owner, &machinery, &token, &2),
-        Err(Ok(Error::NoConsent))
-    );
-    // A window not used within 10 minutes closes.
-    t.c.allow_owner(&1_800_000_100);
-    t.env.ledger().set_timestamp(1_800_000_601);
-    assert_eq!(
-        t.c.try_grant_claim(&owner, &machinery, &token, &2),
-        Err(Ok(Error::NoConsent))
-    );
-}
-
 /// A new signer (a recovery, or her own new phone) clears claims by code and any grant; a pending
 /// recovery refuses them.
 #[test]
@@ -1306,7 +1284,6 @@ fn a_new_signer_clears_claims_by_code() {
     let new = signer_of(&t.env, &SigningKey::from_slice(&[11u8; 32]).unwrap());
     t.c.recover_by_sms(&new, &t.leaders[0]);
     assert_eq!(t.c.try_allow_sms_claims(), Err(Ok(Error::Frozen)));
-    assert_eq!(t.c.try_allow_owner(&1_800_000_100), Err(Ok(Error::Frozen)));
     assert_eq!(
         t.c.try_grant_claim(&owner, &machinery, &token, &2),
         Err(Ok(Error::Frozen))
@@ -1315,6 +1292,25 @@ fn a_new_signer_clears_claims_by_code() {
     t.c.execute_recovery();
     assert!(!t.c.sms_claims());
     assert_eq!(t.c.grant(), None);
+    assert_eq!(
+        t.c.try_grant_claim(&owner, &machinery, &token, &2),
+        Err(Ok(Error::NoConsent))
+    );
+}
+
+/// 14 Dec: an assist-mode member's help QR (her own key opens the session) counts as her consent while it runs.
+#[test]
+fn a_running_help_qr_session_counts_as_consent() {
+    let t = setup();
+    let (_, machinery, owner, token) = grant_setup(&t);
+    assert_eq!(
+        t.c.try_grant_claim(&owner, &machinery, &token, &2),
+        Err(Ok(Error::NoConsent))
+    );
+    t.c.start_session(&1_800_000_100);
+    t.c.grant_claim(&owner, &machinery, &token, &2);
+    // The session over: no consent.
+    t.env.ledger().set_timestamp(1_800_000_301);
     assert_eq!(
         t.c.try_grant_claim(&owner, &machinery, &token, &2),
         Err(Ok(Error::NoConsent))

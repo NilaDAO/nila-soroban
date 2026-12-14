@@ -43,8 +43,8 @@
 //! sent her) and the owner together grant `grant_claim`, for one voucher contract on the trust's
 //! list in roles, one token, at most some units, for 10 minutes. It needs her consent on the
 //! account first: an SMS-key account allowed it once with its own key (`allow_sms_claims`, signed
-//! at the recovery that set that key), an assist-mode member opens a 10-minute owner window with
-//! her help QR (`allow_owner`). A new signer clears both.
+//! at the recovery that set that key); an assist-mode member's help QR session, signed by her own
+//! key, counts while it runs (14 Dec). A new signer clears claims by code.
 
 use nila_common::bump_instance;
 use soroban_sdk::{
@@ -107,7 +107,7 @@ pub enum Error {
     OutsideGrant = 18,
     /// A contract that is not on the trust's voucher list in roles.
     NotSpender = 19,
-    /// A claim grant on an account that neither allowed claims by code nor has an owner window open.
+    /// A claim grant on an account that neither allowed claims by code nor has a help QR session running.
     NoConsent = 20,
 }
 
@@ -158,10 +158,8 @@ pub enum DataKey {
     LienUsdc,
     /// A change of union or code waiting out the union's recovery wait (review 5 Nov).
     Move,
-    /// Plan 058 (14 Dec): the signer allowed claims by code (an SMS-key account), an assist-mode
-    /// member's owner window (until, unix seconds), and the one claim grant.
+    /// Plan 058 (14 Dec): the signer allowed claims by code (an SMS-key account), and the one claim grant.
     SmsClaims,
-    OwnerWindow,
     Grant,
 }
 
@@ -177,7 +175,7 @@ pub struct ClaimGrant {
     pub until: u64,
 }
 
-/// How long an owner window and a claim grant last (plan 058).
+/// How long a claim grant lasts (plan 058).
 pub const GRANT_LEN: u64 = 600;
 
 /// What a waiting move changes (review 5 Nov).
@@ -269,12 +267,6 @@ pub struct MoveWaiting {
 #[contractevent]
 pub struct SmsClaimsAllowed {}
 
-/// An assist-mode member's help QR opened an owner window (plan 058).
-#[contractevent]
-pub struct OwnerWindowOpened {
-    pub until: u64,
-}
-
 /// A machine owner may make one claim (plan 058).
 #[contractevent]
 pub struct ClaimGranted {
@@ -328,7 +320,6 @@ fn set_signer(env: &Env, signer: Signer) {
     s.remove(&DataKey::Session);
     // Plan 058: a new key allows claims by code only by its own signature.
     s.remove(&DataKey::SmsClaims);
-    s.remove(&DataKey::OwnerWindow);
     s.remove(&DataKey::Grant);
     SignerSet { signer }.publish(env);
     bump_instance(env);
@@ -604,29 +595,10 @@ impl AccountContract {
         env.storage().instance().has(&DataKey::SmsClaims)
     }
 
-    /// Plan 058, assist mode: the member's help QR (valid until `not_after`, by the phone's clock)
-    /// opens a 10-minute window in which one claim grant may be made. No amount in it: the code SMS
-    /// names the acres.
-    pub fn allow_owner(env: Env, not_after: u64) -> Result<u64, Error> {
-        if frozen(&env) {
-            return Err(Error::Frozen);
-        }
-        env.current_contract_address().require_auth();
-        let now = env.ledger().timestamp();
-        if now > not_after {
-            return Err(Error::Expired);
-        }
-        let until = now + GRANT_LEN;
-        env.storage().instance().set(&DataKey::OwnerWindow, &until);
-        OwnerWindowOpened { until }.publish(&env);
-        bump_instance(&env);
-        Ok(until)
-    }
-
     /// Plan 058: the machine owner and the union's SMS key (the node signs only after the code it
     /// sent to her number came back) let `owner` claim once through `spender`, on `token`, at most
-    /// `max_units`, for 10 minutes. Needs her consent: claims by code allowed, or her owner window
-    /// open (used up by this grant). `spender` must be on the trust's list. Replaces an older grant.
+    /// `max_units`, for 10 minutes. Needs her consent: claims by code allowed, or her help QR's session
+    /// running (14 Dec). `spender` must be on the trust's list. Replaces an older grant.
     pub fn grant_claim(
         env: Env,
         owner: Address,
@@ -648,12 +620,10 @@ impl AccountContract {
         }
         let s = env.storage().instance();
         let now = env.ledger().timestamp();
-        if !s.has(&DataKey::SmsClaims) {
-            let w: Option<u64> = s.get(&DataKey::OwnerWindow);
-            if w.is_none_or(|w| w < now) {
-                return Err(Error::NoConsent);
-            }
-            s.remove(&DataKey::OwnerWindow);
+        // Consent (14 Dec): claims by code allowed (SMS key), or her help QR's running session (assist mode; it
+        // is signed by her own key).
+        if !s.has(&DataKey::SmsClaims) && !in_session(&env) {
+            return Err(Error::NoConsent);
         }
         let until = now + GRANT_LEN;
         s.set(
