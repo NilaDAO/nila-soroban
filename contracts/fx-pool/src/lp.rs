@@ -164,6 +164,16 @@ pub struct PositionChanged {
     pub inr: i128,
 }
 
+// An LP's nIN position after an offer in nIN (14 Dec): + nIN given for cash brought, − nIN held for cash taken.
+#[contractevent]
+pub struct NinPositionChanged {
+    #[topic]
+    pub union: Address,
+    #[topic]
+    pub lp: Address,
+    pub nin: i128,
+}
+
 // A position settled past the margin (31 Oct): its USDC went to the union (Collect) or unlocked
 // for the LP (Bring).
 #[contractevent]
@@ -434,6 +444,12 @@ fn finish_nin(
             p_set(env, &pk, p_get(env, &pk) + close + open);
         }
     }
+    NinPositionChanged {
+        union: o.union.clone(),
+        lp: lp.clone(),
+        nin: p_get(env, &pk),
+    }
+    .publish(env);
     Ok(())
 }
 
