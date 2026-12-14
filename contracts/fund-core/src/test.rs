@@ -1755,7 +1755,7 @@ fn bring_then_collect_by_the_same_lp() {
 }
 
 /// 14 Dec (executive decision): an LP answers in nIN. A Bring mints the rupees' nIN to the LP at the scan (no
-/// USDC, no fee, no position); a Collect takes the LP's nIN at accept and the rupees leave the cash at hand at the
+/// USDC, no fee, no position); a Collect takes the LP's nIN less the 2% close fee at accept and the rupees leave the cash at hand at the
 /// scan; a cancelled Collect gives the nIN back; no nIN, no Collect.
 #[test]
 fn an_lp_brings_and_collects_in_nin() {
@@ -1782,20 +1782,21 @@ fn an_lp_brings_and_collects_in_nin() {
     assert_eq!(f.position(&fx.union, &lp), None);
     assert_eq!(f.offer(&b).unwrap().state, OfferState::Done);
 
-    // A Collect accepted and cancelled: the nIN goes back.
-    let c = fx.offer_of(OfferKind::Collect, 400 * NIN);
+    // A Collect accepted and cancelled: the nIN goes back. ₹408 at 2% (1% a leg, as a USDC close):
+    // ₹8 fee, the LP pays 400 nIN.
+    let c = fx.offer_of(OfferKind::Collect, 408 * NIN);
     f.accept_nin(&lp, &c);
     assert_eq!(fx.token().balance(&lp), 550 * NIN);
     f.cancel_offer(&fx.leader, &c);
     assert_eq!(fx.token().balance(&lp), 950 * NIN);
 
-    // The whole of it: the nIN is gone, the rupees leave the cash at hand.
-    let c = fx.offer_of(OfferKind::Collect, 950 * NIN);
+    // The LP takes ₹969 in cash for its 950 nIN (₹19 fee); the rupees leave the cash at hand.
+    let c = fx.offer_of(OfferKind::Collect, 969 * NIN);
     f.accept_nin(&lp, &c);
     assert_eq!(fx.token().balance(&lp), 0);
     let hand = f.cash_at_hand(&fx.union);
     f.confirm(&fx.leader, &c);
-    assert_eq!(f.cash_at_hand(&fx.union), hand - 950 * NIN);
+    assert_eq!(f.cash_at_hand(&fx.union), hand - 969 * NIN);
     assert_eq!(f.treasury_usdc(&fx.union), own);
     assert_eq!(f.position(&fx.union, &lp), None);
 

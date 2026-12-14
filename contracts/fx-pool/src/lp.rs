@@ -34,7 +34,7 @@
 //!   senior contract (its index rises) and fund_core books the fee rupees as handed out. The LP sees one total;
 //!   the leader is shown senior's part (`offer_senior`).
 //! - **In nIN (executive decision 14 Dec):** an LP may answer an offer in nIN instead (`accept_nin`): no quote,
-//!   no fee, no position, no USDC. A Collect takes the LP's nIN at accept (clawed back; minted back if the offer
+//!   no position, no USDC; the fee as a USDC position's: none on a Bring, 2% on a Collect. A Collect takes the LP's nIN at accept (clawed back; minted back if the offer
 //!   closes) and the rupees leave the cash at hand at the scan; a Bring opens the escrow at the scan and mints the
 //!   rupees' nIN to the LP, as a cash scan mints it. Machine owners paid in nIN are LPs too.
 //! - **Daily cap (R76, executive decision 19 Nov):** the USDC LP confirms move in one UTC day stays within
@@ -437,7 +437,7 @@ fn close(env: &Env, id: u64, o: &mut Offer, state: OfferState) {
     // Accepted in nIN, not scanned: a Collect's nIN goes back to the LP.
     if o.state == OfferState::Accepted && o.kind == OfferKind::Collect && in_nin(o) {
         if let Some(lp) = &o.lp {
-            give_nin(env, lp, o.inr);
+            give_nin(env, lp, o.inr - o.from_offshore);
         }
     }
     // Accepted, not scanned: senior's part of a Collect goes back (its lock and the fee it held).
@@ -923,8 +923,8 @@ impl FxPoolContract {
         Ok(usdc)
     }
 
-    // 14 Dec (executive decision): an LP of the union answers in nIN, not USDC: no quote, no fee, no
-    // position. A Collect takes the LP's nIN now (refused when short; it comes back if the offer closes); a
+    // 14 Dec (executive decision): an LP of the union answers in nIN, not USDC: no quote, no position; the fee
+    // as in USDC: none on a Bring (it opens), 2% on a Collect (it closes). A Collect takes the LP's nIN now (refused when short; it comes back if the offer closes); a
     // Bring mints the rupees' nIN to the LP at the scan. One accepted offer per LP, as `accept`.
     pub fn accept_nin(env: Env, lp: Address, offer_id: u64) -> Result<(), Error> {
         require_not_paused(&env)?;
@@ -941,8 +941,12 @@ impl FxPoolContract {
             return Err(Error::OfferState);
         }
         if o.kind == OfferKind::Collect {
-            // Traps when the LP holds less.
-            StellarAssetClient::new(&env, &nin_addr(&env)).clawback(&lp, &o.inr);
+            // As a USDC Collect that closes a position (`plan`): the union pays the rupees plus the 2% fee
+            // (1% a leg) out of them, so the LP pays the rest in nIN. Traps when the LP holds less.
+            let fbp = 2 * i128::from(lp_fee_bp(&env));
+            o.from_offshore = whole(o.inr * fbp / (10_000 + fbp));
+            StellarAssetClient::new(&env, &nin_addr(&env))
+                .clawback(&lp, &(o.inr - o.from_offshore));
         }
         env.storage().persistent().set(&busy, &offer_id);
         bump(&env, &busy);
