@@ -2424,6 +2424,42 @@ fn acres_are_capped_by_the_shares_area_and_priced_by_its_crop() {
     assert_eq!(mc.rate_for_crop(&fx.union, &1, &2), mc.rate(&fx.union, &1));
 }
 
+/// Executive decision 17 Dec: a pump's acre is an acre watered; one claim may cover several waterings of the share
+/// (no area cap), still capped by what she signed, her voucher and the pump's acres watered a week.
+#[test]
+fn a_pump_claims_acres_watered_past_the_shares_area() {
+    let v = vsetup();
+    let (fx, c, mc) = (&v.fx, v.fx.core(), v.mach());
+    use nila_machinery::Error as ME;
+    let id = share_token(&fx.env, 2000, 4046, 2); // one acre: 100 centi acres
+    c.attest_food_token(&fx.attester, &fx.union, &id, &fx.borrower, &0, &600);
+    c.draw_loan(&fx.union, &fx.borrower, &id, &0, &600);
+    // An acre watered at half a tractor acre's price; a pump of 4 acres watered a week.
+    mc.set_rate(&fx.union, &nila_machinery::PUMP_TYPE, &tractor(NIN / 2));
+    let pump = mc.register_machine(
+        &fx.leader,
+        &fx.union,
+        &v.owner,
+        &nila_machinery::PUMP_TYPE,
+        &4,
+        &loan_id(&fx.env, 0x52),
+    );
+    // Three waterings of her acre in one claim: 300 centi acres watered use 150 centi tractor acres.
+    mc.claim(&v.owner, &pump, &fx.union, &id, &150, &300);
+    assert_eq!(mc.voucher(&fx.union, &id).unwrap().used, 150);
+    v.assert_conserved();
+    // Still within what she signed and the pump's week (400 centi acres watered).
+    assert_eq!(
+        mc.try_claim(&v.owner, &pump, &fx.union, &id, &100, &201),
+        Err(Ok(ME::TooMuchWork))
+    );
+    // A tractor keeps the area cap.
+    assert_eq!(
+        mc.try_claim(&v.owner, &v.machine, &fx.union, &id, &600, &101),
+        Err(Ok(ME::TooMuchWork))
+    );
+}
+
 #[test]
 fn claims_stay_inside_signed_hours_voucher_week_and_availability() {
     let v = vsetup();
