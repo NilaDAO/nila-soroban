@@ -15,7 +15,8 @@
 //!   its price ÷ the tractor's. Granted by fund_core at the draw. Non-transferable by construction (C5).
 //!   She signs a one-time authorisation for `claim` up to X units (her QR; Soroban's nonce and expiry
 //!   ledger, ~48 h); the owner scans it and claims the acres worked (D19), never more than the crop
-//!   share's own area (its token id's area), within the machine's acres a week (R84).
+//!   share's own area (its token id's area; not for the pump, whose acre is an acre watered, 17 Dec), within the
+//!   machine's acres a week (R84).
 //! - **Pay** (D18, R85): at the claim fund_core pays the owner the prepay (diesel plus a share of
 //!   the driver part, X32) from senior money; the rest is postpaid, paid as she repays and by senior
 //!   if she defaults (owner split, 1 Nov), so the owner carries no default risk.
@@ -385,6 +386,10 @@ fn total_per_acre(r: &RateParts) -> i128 {
 
 /// The machine type whose acre is the voucher's unit (executive decision 27 Oct; was its hour, 23 Oct).
 pub const TRACTOR_TYPE: u32 = 1;
+
+/// The pump (executive decision 17 Dec): its acre is an acre watered, so one claim may cover several waterings of
+/// the share; no area cap, still within her signed units, her voucher and the pump's acres watered a week.
+pub const PUMP_TYPE: u32 = 25;
 
 /// Centi tractor acres that `centi` hundredths of an acre by a machine at price `r` use, rounded up.
 fn units_for(r: &RateParts, tractor: &RateParts, centi: u32) -> Result<u32, Error> {
@@ -807,10 +812,10 @@ impl MachineryContract {
         let r = rate_for(&env, &union, m.machine_type, family).ok_or(Error::NoRate)?;
         let tractor = rate(&env, &union, TRACTOR_TYPE).ok_or(Error::NoRate)?;
         // The acres worked by this machine (hundredths), in tractor-acre units against her voucher; never more than
-        // the share's own area (a second pass is a second claim).
+        // the share's own area (a second pass is a second claim), except a pump's acres watered (17 Dec).
         let units = units_for(&r, &tractor, acres)?;
         if acres == 0
-            || (area > 0 && u64::from(acres) > area)
+            || (area > 0 && m.machine_type != PUMP_TYPE && u64::from(acres) > area)
             || units > max_units
             || units > v.units - v.used
         {
