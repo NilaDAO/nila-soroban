@@ -67,7 +67,8 @@ fn only_fund_core_settles_or_authorises() {
         .is_err());
     env.mock_all_auths();
     // Nothing at hand: nothing settled.
-    assert_eq!(f.settle_cash(&union, &NIN), 0);
+    // 30 Dec: no fresh cash at the desk: refused.
+    assert_eq!(f.try_settle_cash(&union, &NIN), Err(Ok(Error::CashShort)));
 }
 
 #[test]
