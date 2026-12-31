@@ -146,6 +146,9 @@ pub enum Error {
     // Reflector's latest INR price is more than 3% from its own last hour's average: no rate until it settles
     // (executive decision 23 Nov, a circuit breaker).
     SuspiciousRate = 40,
+    // A payout above the cash scanned in the last 7 days: expired cash is never handed out; the leader scans a
+    // repayment or an LP brings cash first (executive decision 30 Dec).
+    CashShort = 41,
 }
 
 // INR per USD, 7 decimals (nIN per USDC), set by the attester from the FBIL fix (R77).
@@ -579,12 +582,14 @@ fn save_open_escrows(env: &Env, union: &Address, rows: &Vec<OpenEscrow>) {
     bump(env, &k);
 }
 
-// Takes `amount` off the union's open escrows, oldest first; returns what it took.
+// Takes `amount` off the union's open escrows, oldest first; returns what it took. An escrow past its 7 days is
+// skipped (executive decision 30 Dec): expired cash is not handed out; it stays until `burn_expired_escrow`.
 fn settle(env: &Env, union: &Address, amount: i128) -> i128 {
     let mut open = vec![env];
     let mut left = amount;
+    let now = env.ledger().timestamp();
     for mut e in open_escrows(env, union).iter() {
-        if left > 0 {
+        if left > 0 && now < e.expires {
             let take = core::cmp::min(left, e.remaining);
             e.remaining -= take;
             left -= take;
@@ -606,6 +611,21 @@ fn settle(env: &Env, union: &Address, amount: i128) -> i128 {
         .publish(env);
     }
     took
+}
+
+// A payout (a loan's cash part, an investment collected, a signed cash-out) only from the cash scanned in the
+// last 7 days (executive decision 30 Dec): all of it, or refused.
+fn settle_fresh(env: &Env, union: &Address, amount: i128) -> Result<i128, Error> {
+    let now = env.ledger().timestamp();
+    let fresh: i128 = open_escrows(env, union)
+        .iter()
+        .filter(|e| now < e.expires)
+        .map(|e| e.remaining)
+        .sum();
+    if fresh < amount {
+        return Err(Error::CashShort);
+    }
+    Ok(settle(env, union, amount))
 }
 
 // Reflector's last hour of INR prices (newest first), if set and readable.
@@ -1264,7 +1284,7 @@ impl FxPoolContract {
         if amount <= 0 {
             return Err(Error::AmountZero);
         }
-        Ok(settle(&env, &union, amount))
+        settle_fresh(&env, &union, amount)
     }
 
     // R10 around a fund_core payout (claim, treasury withdrawal). Authorising needs a
@@ -1304,7 +1324,7 @@ impl FxPoolContract {
             return Err(Error::NotMember);
         }
         StellarAssetClient::new(&env, &nin_addr(&env)).clawback(&member, &amount);
-        settle(&env, &union, amount);
+        settle_fresh(&env, &union, amount)?;
         CashOutSigned {
             union,
             member,
@@ -1365,6 +1385,16 @@ impl FxPoolContract {
 
     pub fn cash_at_hand(env: Env, union: Address) -> i128 {
         cash_at_hand(&env, &union)
+    }
+
+    // What a payout may take now: the cash scanned in the last 7 days (30 Dec); the app reads it before a payout.
+    pub fn fresh_cash(env: Env, union: Address) -> i128 {
+        let now = env.ledger().timestamp();
+        open_escrows(&env, &union)
+            .iter()
+            .filter(|e| now < e.expires)
+            .map(|e| e.remaining)
+            .sum()
     }
 
     pub fn escrows_of(env: Env, union: Address) -> Vec<u64> {

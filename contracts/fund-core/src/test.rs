@@ -109,8 +109,34 @@ impl Fx {
 
     /// Cash-scan INVEST: fx_pool mints the nIN for her rupees and deposits it.
     fn invest(&self, member: &Address, amount: i128) {
+        self.desk(member, amount);
         StellarAssetClient::new(&self.env, &self.nin).mint(&self.fx_id, &amount);
         self.core().deposit_junior(&self.union, member, &amount);
+    }
+
+    /// The rupees she brought are at the desk as a fresh cash batch (7 days), as a cash scan leaves them; a payout
+    /// takes only fresh cash (30 Dec). Written straight into fx_pool's store: no cash room or receipt checks.
+    fn desk(&self, member: &Address, amount: i128) {
+        use nila_fx_pool::{DataKey as FxKey, OpenEscrow};
+        let now = self.env.ledger().timestamp();
+        self.env.as_contract(&self.fx_id, || {
+            let st = self.env.storage().persistent();
+            let mut rows: soroban_sdk::Vec<OpenEscrow> = st
+                .get(&FxKey::OpenEscrows(self.union.clone()))
+                .unwrap_or(soroban_sdk::vec![&self.env]);
+            rows.push_back(OpenEscrow {
+                id: 1_000_000 + u64::from(rows.len()),
+                member: member.clone(),
+                purpose: Purpose::Invest,
+                amount,
+                remaining: amount,
+                expires: now + 7 * 86_400,
+            });
+            st.set(&FxKey::OpenEscrows(self.union.clone()), &rows);
+            let k = FxKey::CashAtHand(self.union.clone());
+            let hand: i128 = st.get(&k).unwrap_or(0);
+            st.set(&k, &(hand + amount));
+        });
     }
 
     /// Cash-scan REPAY: fx_pool mints the nIN for the rupees she brings and repays.
@@ -538,6 +564,7 @@ fn overdue_puts_the_union_on_hold_until_repaid() {
         Ok(Error::NotDue)
     );
     fx.at(T0 + 141 * DAY + 1);
+    fx.desk(&fx.neighbour, 5_000 * NIN); // fresh cash at the desk (payouts take only cash of the last 7 days)
     c.flag_overdue(&fx.union, &id);
     assert_eq!(c.union_book(&fx.union).on_hold, 1);
     assert_eq!(
@@ -859,7 +886,8 @@ fn a_loan_needs_her_attested_food_token_from_its_date_up_to_its_amount_once() {
         &0,
     );
     fx.at(T0 + 30 * DAY);
-    // With the amount gate on, at most the attested amount.
+    fx.desk(&fx.neighbour, 5_000 * NIN); // fresh cash at the desk (payouts take only cash of the last 7 days)
+                                         // With the amount gate on, at most the attested amount.
     let mut uc = union_cfg();
     uc.enforce_token_amount = true;
     c.set_union_config(&fx.union, &uc);
@@ -1229,6 +1257,7 @@ fn cash_out_signed_burns_her_nin_at_the_desk() {
     fx.make_leader(&fx.neighbour);
     c.request_unbond(&fx.union, &fx.neighbour, &(600 * NIN), &false);
     fx.at(T0 + 14 * 86_400);
+    fx.desk(&fx.neighbour, 5_000 * NIN); // fresh cash at the desk (payouts take only cash of the last 7 days)
     c.claim(&fx.union, &fx.neighbour, &0, &false);
     assert_eq!(fx.token().balance(&fx.neighbour), 600 * NIN);
 
@@ -2232,7 +2261,10 @@ fn vsetup() -> Vx {
     // union invests 10,000, as Nila does during the development period.
     let investor = Address::generate(env);
     fx.give_title(&investor);
-    fx.invest(&investor, 10_000 * NIN);
+    // Nila's money comes as USDC through a leader, not as cash at the desk.
+    StellarAssetClient::new(env, &fx.nin).mint(&fx.fx_id, &(10_000 * NIN));
+    fx.core()
+        .deposit_junior(&fx.union, &investor, &(10_000 * NIN));
     fx.fx().override_rate(&(50 * NIN), &(T0 + 86_400));
     fx.invest(&fx.borrower, 2_000 * NIN);
     Vx {
@@ -3017,6 +3049,7 @@ fn claim_junior_cash_pays_over_the_desk() {
         .unwrap();
     c.request_unbond(&fx.union, &fx.neighbour, &(400 * NIN), &false);
     fx.at(T0 + 14 * 86_400);
+    fx.desk(&fx.neighbour, 5_000 * NIN); // fresh cash at the desk (payouts take only cash of the last 7 days)
 
     // A member can no longer claim to her wallet.
     assert_eq!(
@@ -3133,7 +3166,8 @@ fn claim_junior_cash_with_cash_at_hand_short() {
     fx.invest(&fx.borrower, 1_000 * NIN);
     c.request_unbond(&fx.union, &fx.neighbour, &(400 * NIN), &false);
     fx.at(T0 + 14 * 86_400);
-    // The leader already handed out most of the counted cash (a loan's cash part).
+    // A repayment of ₹1,000 came in this week; the leader handed out most of it (a loan's cash part).
+    fx.desk(&fx.borrower, 1_000 * NIN);
     fx.attest(&fx.borrower, &loan_id(&fx.env, 1), 900 * NIN);
     c.draw_loan(
         &fx.union,
@@ -3142,10 +3176,15 @@ fn claim_junior_cash_with_cash_at_hand_short() {
         &(700 * NIN),
         &0,
     );
-    let hand = f.cash_at_hand(&fx.union);
-    assert!(hand < 400 * NIN);
+    assert_eq!(f.fresh_cash(&fx.union), 300 * NIN);
+    // 30 Dec: ₹400 out with ₹300 fresh at the desk is refused; the older cash is expired, never handed out.
+    assert!(c
+        .try_claim_junior_cash(&fx.union, &fx.neighbour, &fx.leader, &0)
+        .is_err());
+    // An LP brings cash (or a repayment comes in): then she collects.
+    fx.desk(&fx.leader, 100 * NIN);
     c.claim_junior_cash(&fx.union, &fx.neighbour, &fx.leader, &0);
-    assert_eq!(f.cash_at_hand(&fx.union), 0);
+    assert_eq!(f.fresh_cash(&fx.union), 0);
     assert_eq!(fx.token().balance(&fx.neighbour), 0);
     assert_eq!(fx.token().balance(&fx.borrower), 0);
 }
@@ -3163,6 +3202,7 @@ fn a_member_holds_no_nin_after_any_member_path() {
     assert_eq!(fx.token().balance(&fx.borrower), 0);
     c.request_unbond(&fx.union, &fx.neighbour, &(500 * NIN), &false);
     fx.at(T0 + 14 * 86_400);
+    fx.desk(&fx.neighbour, 5_000 * NIN); // fresh cash at the desk (payouts take only cash of the last 7 days)
     c.claim_junior_cash(&fx.union, &fx.neighbour, &fx.leader, &0);
     assert_eq!(fx.token().balance(&fx.neighbour), 0);
     assert_eq!(fx.token().balance(&fx.borrower), 0);
@@ -3581,6 +3621,7 @@ fn last_draw_date_and_public_lapse() {
     let lapse = |b: u8| c.try_lapse_food_token(&fx.union, &loan_id(&fx.env, b));
     assert_eq!(lapse(2).unwrap_err(), Ok(Error::NotLapsedYet));
     fx.at(last);
+    fx.desk(&fx.neighbour, 5_000 * NIN); // fresh cash at the desk (payouts take only cash of the last 7 days)
     assert_eq!(lapse(2).unwrap_err(), Ok(Error::NotLapsedYet));
     // On its last date: still drawn.
     assert!(draw(2).is_ok());
@@ -3638,6 +3679,7 @@ fn a_crop_share_is_usable_only_in_its_attested_window() {
     fx.at(open - 1);
     assert_eq!(draw().unwrap_err(), Ok(Error::NotOpenYet));
     fx.at(open);
+    fx.desk(&fx.neighbour, 5_000 * NIN); // fresh cash at the desk (payouts take only cash of the last 7 days)
     assert!(draw().is_ok());
 }
 
@@ -3673,6 +3715,7 @@ fn a_share_with_a_green_manure_opens_from_its_sowing() {
     fx.at(early - 1);
     assert_eq!(draw().unwrap_err(), Ok(Error::NotOpenYet));
     fx.at(early);
+    fx.desk(&fx.neighbour, 5_000 * NIN); // fresh cash at the desk (payouts take only cash of the last 7 days)
     assert!(draw().is_ok());
     // Drawn: no more changes.
     assert_eq!(
@@ -3775,6 +3818,8 @@ fn a_collect_is_booked_only_for_usdc_that_arrived() {
 /// the treasury already paid for, so that much nIN goes back to the treasury instead of being burned.
 #[test]
 fn a_payout_from_expired_cash_pays_the_treasury_back() {
+    // 30 Dec (replaces review 5 Nov finding 8): expired cash the treasury paid for is never handed out; a payout
+    // takes only fresh cash and the treasury keeps what it paid.
     let fx = setup();
     let c = fx.core();
     fx.scan(Purpose::Treasury, &fx.leader, 1_000 * NIN, 1, None)
@@ -3784,24 +3829,42 @@ fn a_payout_from_expired_cash_pays_the_treasury_back() {
         .unwrap();
     fx.at(T0 + 7 * 86_400);
     fx.fx().burn_expired_escrow(&fx.union, &e);
-    // The treasury paid for the ₹800 still in the drawer.
     assert_eq!(c.union_treasury(&fx.union), 200 * NIN);
-    assert_eq!(fx.fx().cash_at_hand(&fx.union), 0);
-    // ₹500 of it goes out as a loan's cash: the treasury gets ₹500 back.
+    // No fresh cash: the loan's cash part is refused.
     let id = loan_id(&fx.env, 1);
-    fx.draw(&id, 500 * NIN);
-    assert_eq!(c.union_treasury(&fx.union), 700 * NIN);
+    fx.attest(&fx.borrower, &id, 500 * NIN);
+    assert!(c
+        .try_draw_loan(&fx.union, &fx.borrower, &id, &(500 * NIN), &0)
+        .is_err());
+    // ₹600 fresh at the desk (a repayment or an LP's Bring): the ₹500 comes out of it; the treasury is not paid back.
+    fx.desk(&fx.neighbour, 600 * NIN);
+    c.draw_loan(&fx.union, &fx.borrower, &id, &(500 * NIN), &0);
+    assert_eq!(fx.fx().fresh_cash(&fx.union), 100 * NIN);
+    assert_eq!(c.union_treasury(&fx.union), 200 * NIN);
     fx.assert_conserved();
-    // A fresh scan of ₹100, then ₹350 out: ₹100 from the open batch (burned), ₹250 from the expired cash.
-    fx.scan(Purpose::Invest, &fx.neighbour, 100 * NIN, 3, None)
+}
+
+/// Executive decision 30 Dec: a draw takes its cash from the open batches still inside their 7 days; an expired
+/// batch is skipped and waits for `burn_expired_escrow` (29 Dec: ₹257 expired cash went into a loan).
+#[test]
+fn a_draw_skips_expired_cash() {
+    let fx = setup();
+    fx.scan(Purpose::Treasury, &fx.leader, 2_000 * NIN, 1, None)
         .unwrap();
-    fx.draw(&loan_id(&fx.env, 2), 350 * NIN);
-    assert_eq!(fx.fx().cash_at_hand(&fx.union), 0);
-    assert_eq!(c.union_treasury(&fx.union), 950 * NIN);
+    let old = fx
+        .scan(Purpose::Invest, &fx.borrower, 600 * NIN, 2, None)
+        .unwrap();
+    fx.at(T0 + 8 * 86_400);
+    fx.scan(Purpose::Invest, &fx.neighbour, 1_000 * NIN, 3, None)
+        .unwrap();
+    fx.draw(&loan_id(&fx.env, 1), 800 * NIN);
+    // The ₹800 came out of the new batch; the expired ₹600 is still there, untouched.
+    assert_eq!(fx.fx().cash_at_hand(&fx.union), 800 * NIN);
+    assert_eq!(fx.fx().escrows_of(&fx.union).len(), 2);
     fx.assert_conserved();
-    // The last ₹50 of the expired cash goes out too: the treasury is back to its ₹1,000.
-    fx.draw(&loan_id(&fx.env, 3), 50 * NIN);
-    assert_eq!(c.union_treasury(&fx.union), 1_000 * NIN);
+    // It is burned against the treasury as before.
+    assert_eq!(fx.fx().burn_expired_escrow(&fx.union, &old), 600 * NIN);
+    assert_eq!(fx.fx().cash_at_hand(&fx.union), 200 * NIN);
     fx.assert_conserved();
 }
 
