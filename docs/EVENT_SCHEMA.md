@@ -79,20 +79,20 @@ Source: `contracts/fx-pool/`.
 
 | Event (`name`) | Topics after the name | Data fields | Meaning |
 |---|---|---|---|
-| `activated` | — | `fund_core`: Address |  [src](../contracts/fx-pool/src/lib.rs#L351) |
+| `activated` | — | `fund_core`: Address |  [src](../contracts/fx-pool/src/lib.rs#L354) |
 | `anchor_set` | — | `anchor`: Address |  [src](../contracts/fx-pool/src/lp.rs#L196) |
-| `cash_out_signed` | `union`: Address<br>`member`: Address | `leader`: Address<br>`amount`: i128 |  [src](../contracts/fx-pool/src/lib.rs#L336) |
-| `cash_scanned` | `union`: Address<br>`member`: Address | `purpose`: Purpose<br>`amount`: i128<br>`scan_hash`: BytesN<32><br>`escrow_id`: u64<br>`collect_offer`: u64 |  [src](../contracts/fx-pool/src/lib.rs#L302) |
-| `cash_settled` | `union`: Address | `amount`: i128<br>`cash_at_hand`: i128 |  [src](../contracts/fx-pool/src/lib.rs#L317) |
-| `daily_cap_set` | — | `daily_cap`: i128 |  [src](../contracts/fx-pool/src/lib.rs#L346) |
+| `cash_out_signed` | `union`: Address<br>`member`: Address | `leader`: Address<br>`amount`: i128 |  [src](../contracts/fx-pool/src/lib.rs#L339) |
+| `cash_scanned` | `union`: Address<br>`member`: Address | `purpose`: Purpose<br>`amount`: i128<br>`scan_hash`: BytesN<32><br>`escrow_id`: u64<br>`collect_offer`: u64 |  [src](../contracts/fx-pool/src/lib.rs#L305) |
+| `cash_settled` | `union`: Address | `amount`: i128<br>`cash_at_hand`: i128 |  [src](../contracts/fx-pool/src/lib.rs#L320) |
+| `daily_cap_set` | — | `daily_cap`: i128 |  [src](../contracts/fx-pool/src/lib.rs#L349) |
 | `dispute_resolved` | `union`: Address<br>`offer_id`: u64 | `handed`: bool |  [src](../contracts/fx-pool/src/lp.rs#L283) |
-| `escrow_expired` | `union`: Address<br>`escrow_id`: u64 | `remaining`: i128<br>`covered`: i128 |  [src](../contracts/fx-pool/src/lib.rs#L325) |
-| `fund_core_set` | — | `fund_core`: Address |  [src](../contracts/fx-pool/src/lib.rs#L292) |
+| `escrow_expired` | `union`: Address<br>`escrow_id`: u64 | `remaining`: i128<br>`covered`: i128 |  [src](../contracts/fx-pool/src/lib.rs#L328) |
+| `fund_core_set` | — | `fund_core`: Address |  [src](../contracts/fx-pool/src/lib.rs#L295) |
 | `id_checked_set` | `account`: Address | `checked`: bool |  [src](../contracts/fx-pool/src/lp.rs#L211) |
-| `leader_swap` | `union`: Address<br>`leader`: Address | `to_nin`: bool<br>`usdc`: i128<br>`nin`: i128<br>`inr_per_usd`: i128 |  [src](../contracts/fx-pool/src/lib.rs#L391) |
+| `leader_swap` | `union`: Address<br>`leader`: Address | `to_nin`: bool<br>`usdc`: i128<br>`nin`: i128<br>`inr_per_usd`: i128 |  [src](../contracts/fx-pool/src/lib.rs#L394) |
 | `lp_fee_set` | — | `fee_bp`: u32 |  [src](../contracts/fx-pool/src/lp.rs#L218) |
 | `lp_member_set` | `union`: Address<br>`lp`: Address | `accepted`: bool |  [src](../contracts/fx-pool/src/lp.rs#L201) |
-| `max_scan_set` | — | `max_scan`: i128 |  [src](../contracts/fx-pool/src/lib.rs#L297) |
+| `max_scan_set` | — | `max_scan`: i128 |  [src](../contracts/fx-pool/src/lib.rs#L300) |
 | `nin_position_changed` | `union`: Address<br>`lp`: Address | `nin`: i128 |  [src](../contracts/fx-pool/src/lp.rs#L168) |
 | `offer_accepted` | `union`: Address<br>`offer_id`: u64 | `lp`: Address<br>`usdc`: i128<br>`inr_per_usd`: i128<br>`sep24_id`: String<br>`quote_id`: String |  [src](../contracts/fx-pool/src/lp.rs#L246) |
 | `offer_closed` | `union`: Address<br>`offer_id`: u64 | `state`: OfferState |  [src](../contracts/fx-pool/src/lp.rs#L292) |
@@ -100,16 +100,16 @@ Source: `contracts/fx-pool/`.
 | `offer_disputed` | `union`: Address<br>`offer_id`: u64 | `by`: Address |  [src](../contracts/fx-pool/src/lp.rs#L274) |
 | `offer_merged` | `union`: Address<br>`offer_id`: u64 | `added`: i128<br>`inr`: i128<br>`expires`: u64 |  [src](../contracts/fx-pool/src/lp.rs#L224) |
 | `offer_posted` | `union`: Address<br>`offer_id`: u64 | `kind`: OfferKind<br>`inr`: i128<br>`expires`: u64 |  [src](../contracts/fx-pool/src/lp.rs#L235) |
-| `paused` | — | `paused`: bool |  [src](../contracts/fx-pool/src/lib.rs#L414) |
+| `paused` | — | `paused`: bool |  [src](../contracts/fx-pool/src/lib.rs#L417) |
 | `position_changed` | `union`: Address<br>`lp`: Address | `kind`: OfferKind<br>`usdc`: i128<br>`inr`: i128 |  [src](../contracts/fx-pool/src/lp.rs#L156) |
 | `position_settled` | `union`: Address<br>`lp`: Address | `kind`: OfferKind<br>`usdc`: i128<br>`inr`: i128<br>`inr_per_usd`: i128 |  [src](../contracts/fx-pool/src/lp.rs#L179) |
-| `rate_band_set` | — | `band_bp`: u32 |  [src](../contracts/fx-pool/src/lib.rs#L370) |
-| `rate_set` | — | `inr_per_usd`: i128<br>`valid_until`: u64<br>`set_by`: Address |  [src](../contracts/fx-pool/src/lib.rs#L363) |
-| `reflector_set` | — | `oracle`: Option<Address> |  [src](../contracts/fx-pool/src/lib.rs#L375) |
-| `senior_cover` | `union`: Address | `usdc`: i128<br>`nin`: i128 |  [src](../contracts/fx-pool/src/lib.rs#L381) |
-| `senior_set` | — | `senior`: Address |  [src](../contracts/fx-pool/src/lib.rs#L357) |
+| `rate_band_set` | — | `band_bp`: u32 |  [src](../contracts/fx-pool/src/lib.rs#L373) |
+| `rate_set` | — | `inr_per_usd`: i128<br>`valid_until`: u64<br>`set_by`: Address |  [src](../contracts/fx-pool/src/lib.rs#L366) |
+| `reflector_set` | — | `oracle`: Option<Address> |  [src](../contracts/fx-pool/src/lib.rs#L378) |
+| `senior_cover` | `union`: Address | `usdc`: i128<br>`nin`: i128 |  [src](../contracts/fx-pool/src/lib.rs#L384) |
+| `senior_set` | — | `senior`: Address |  [src](../contracts/fx-pool/src/lib.rs#L360) |
 | `swap_key_set` | — | `key`: BytesN<32> |  [src](../contracts/fx-pool/src/lp.rs#L191) |
-| `treasury_usdc_in` | `union`: Address<br>`leader`: Address | `usdc`: i128<br>`nin`: i128<br>`inr_per_usd`: i128 |  [src](../contracts/fx-pool/src/lib.rs#L403) |
+| `treasury_usdc_in` | `union`: Address<br>`leader`: Address | `usdc`: i128<br>`nin`: i128<br>`inr_per_usd`: i128 |  [src](../contracts/fx-pool/src/lib.rs#L406) |
 
 ## machinery
 
