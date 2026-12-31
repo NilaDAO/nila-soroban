@@ -117,16 +117,16 @@ Source: `contracts/machinery/`.
 
 | Event (`name`) | Topics after the name | Data fields | Meaning |
 |---|---|---|---|
-| `crop_rate_set` | `union`: Address<br>`machine_type`: u32 | `crop_family`: u32<br>`parts`: Option<RateParts> — None: the crop's own price is removed, the type's price applies again. |  [src](../contracts/machinery/src/lib.rs#L170) |
-| `machine_registered` | `union`: Address<br>`machine_id`: u64 | `owner`: Address<br>`machine_type`: u32<br>`acres_per_week`: u32 |  [src](../contracts/machinery/src/lib.rs#L188) |
-| `machine_updated` | `machine_id`: u64 | `confirmed`: bool<br>`on_hold`: bool<br>`hold_reason`: u32 |  [src](../contracts/machinery/src/lib.rs#L199) |
-| `paused` | — | `paused`: bool |  [src](../contracts/machinery/src/lib.rs#L252) |
-| `prepay_share_set` | `union`: Address | `driver_bp`: u32 |  [src](../contracts/machinery/src/lib.rs#L181) |
-| `rate_set` | `union`: Address<br>`machine_type`: u32 | `parts`: RateParts |  [src](../contracts/machinery/src/lib.rs#L161) |
-| `union_parts_set` | `union`: Address | `mask`: u32 |  [src](../contracts/machinery/src/lib.rs#L236) |
-| `voucher_claimed` | `union`: Address<br>`token_id`: BytesN<32> | `machine_id`: u64<br>`owner`: Address<br>`acres`: u32 — Acres worked, in hundredths of an acre.<br>`units`: u32 — Centi tractor acres they used of her voucher.<br>`prepay`: i128<br>`pending`: i128<br>`to_union`: i128 — The union's part of the price (2 Nov), held until she repays. |  [src](../contracts/machinery/src/lib.rs#L218) |
-| `voucher_granted` | `union`: Address<br>`token_id`: BytesN<32> | `member`: Address<br>`units`: u32 |  [src](../contracts/machinery/src/lib.rs#L208) |
-| `voucher_voided` | `union`: Address<br>`token_id`: BytesN<32> | `unused_units`: u32 |  [src](../contracts/machinery/src/lib.rs#L243) |
+| `crop_rate_set` | `union`: Address<br>`machine_type`: u32 | `crop_family`: u32<br>`parts`: Option<RateParts> — None: the crop's own price is removed, the type's price applies again. |  [src](../contracts/machinery/src/lib.rs#L171) |
+| `machine_registered` | `union`: Address<br>`machine_id`: u64 | `owner`: Address<br>`machine_type`: u32<br>`acres_per_week`: u32 |  [src](../contracts/machinery/src/lib.rs#L189) |
+| `machine_updated` | `machine_id`: u64 | `confirmed`: bool<br>`on_hold`: bool<br>`hold_reason`: u32 |  [src](../contracts/machinery/src/lib.rs#L200) |
+| `paused` | — | `paused`: bool |  [src](../contracts/machinery/src/lib.rs#L253) |
+| `prepay_share_set` | `union`: Address | `driver_bp`: u32 |  [src](../contracts/machinery/src/lib.rs#L182) |
+| `rate_set` | `union`: Address<br>`machine_type`: u32 | `parts`: RateParts |  [src](../contracts/machinery/src/lib.rs#L162) |
+| `union_parts_set` | `union`: Address | `mask`: u32 |  [src](../contracts/machinery/src/lib.rs#L237) |
+| `voucher_claimed` | `union`: Address<br>`token_id`: BytesN<32> | `machine_id`: u64<br>`owner`: Address<br>`acres`: u32 — Acres worked, in hundredths of an acre.<br>`units`: u32 — Centi tractor acres they used of her voucher.<br>`prepay`: i128<br>`pending`: i128<br>`to_union`: i128 — The union's part of the price (2 Nov), held until she repays. |  [src](../contracts/machinery/src/lib.rs#L219) |
+| `voucher_granted` | `union`: Address<br>`token_id`: BytesN<32> | `member`: Address<br>`units`: u32 |  [src](../contracts/machinery/src/lib.rs#L209) |
+| `voucher_voided` | `union`: Address<br>`token_id`: BytesN<32> | `unused_units`: u32 |  [src](../contracts/machinery/src/lib.rs#L244) |
 
 ## crop_calendar
 
